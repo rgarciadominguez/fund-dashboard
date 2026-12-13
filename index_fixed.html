@@ -274,6 +274,14 @@ body.pdfExporting .bd { padding:8px 4px !important; }
 body.pdfExporting .split { display:none !important; }
 body.pdfExporting .repoLog { display:none !important; }
 </style>
+<style id="hfDivisaCss">
+.hfDivChip{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:#0C1726;background:#EEF5FB;border:1px solid #b8d3ec;border-radius:999px;padding:3px 4px 3px 10px;margin-left:6px}
+.hfDivChip .hfDivCod{color:#0056A7;font-weight:800;letter-spacing:.3px}
+.hfDivChip .hfDivTxt{color:#475569}
+.hfDivChip .hfDivAviso{color:#b45309;font-weight:600}
+.hfDivChip .hfDivBtn{border:1px solid #0056A7;background:#fff;color:#0056A7;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700;cursor:pointer}
+.hfDivChip .hfDivBtn:hover{background:#0056A7;color:#fff}
+</style>
 </head>
 <body>
 <!-- HF SHARED HEADER (navy + logo HorFin) -->
@@ -565,6 +573,7 @@ async function idxAdd(pairId,i,symbol){
 <div class="hd">
 <span class="pill">KPIs</span>
 <span class="pill" id="kInfo">—</span>
+<span id="hfDivChip" class="hfDivChip" style="display:none"></span>
 </div>
 <div class="bd">
 <!-- KPI row 1 -->
@@ -2168,6 +2177,7 @@ document.getElementById("dlQuality").addEventListener("click", ()=>{
 
 /* ---------- core compute/render ---------- */
 function computeAndRender(){
+  hfDivisaPintar();
   const mode=document.getElementById("mode").value;
   const rollWin=+document.getElementById("rollWin").value;
 
@@ -7518,14 +7528,134 @@ async function repoBuildSeriesForFund(fund, output){
   return {series, invalid};
 }
 
+
+/* ======================================================================
+   DIVISA DE LA CLASE (encargo #1272, mismo criterio que la ficha «Ver» del portal, HF_Seg_Ficha_Fondo)
+   - Por defecto cada serie va en la MONEDA DE LA CLASE, y se dice («USD»).
+   - Interruptor «Ver en EUR»: la misma clase convertida a euros por Morningstar (para el inversor en euros);
+     se marca si la clase está cubierta o sin cubrir.
+   - Toda serie lleva su moneda en el nombre, así en Comparación y Backtest no parecen iguales por error.
+   - Lo guardado en el datapack solo se da por bueno si está en EUR por las dos vías que lo bajan
+     (dpProcessOneIsin y dpAutoFillSeries piden EUR cuando la ficha no trae una divisa de 3 letras):
+     si la clase o la ficha dicen otra moneda, la serie se pide a Morningstar en la moneda que toca.
+   ====================================================================== */
+const HF_DIVISA = {
+  modo: (function(){ try{ return /^eur$/i.test(new URLSearchParams(location.search).get("divisa")||"") ? "EUR" : "clase"; }catch(_){ return "clase"; } })()
+};
+window.HF_DIVISA = HF_DIVISA;
+
+// Divisa y cobertura de una clase por su nombre: la mención MÁS A LA DERECHA gana
+// («… US Dollar Bond A EUR Hedged» es EUR). Sin pista, la de la ficha (meta.currency) o EUR.
+// Misma regla que HF_Seg_Ficha_Fondo::divisa_de_nombre del portal.
+function hfDivisaNorm(c){
+  const u = String(c||"").trim().toUpperCase();
+  if (u === "EURO" || u === "EUROS") return "EUR";
+  return /^[A-Z]{3}$/.test(u) ? u : "";
+}
+function hfDivisaDeNombre(nombre, monedaFicha){
+  const n = String(nombre||"");
+  const cubierta = /hedged|cubiert|\bhdg\b|\(h\)/i.test(n);
+  const mapa = {
+    USD: /\bUSD\b|\bUS\$|\bD[oó]lar(es)?\b|\bDollar\b/giu,
+    GBP: /\bGBP\b|\bSterling\b|£/giu,
+    CHF: /\bCHF\b/gi,
+    JPY: /\bJPY\b|\bYen\b/gi,
+    EUR: /\bEUR\b|\bEuro\b|€/giu
+  };
+  let mejor = "", pos = -1;
+  for (const [div, re] of Object.entries(mapa)){
+    let m; re.lastIndex = 0;
+    while ((m = re.exec(n)) !== null){ if (m.index > pos){ pos = m.index; mejor = div; } }
+  }
+  return { divisa: mejor || hfDivisaNorm(monedaFicha) || "EUR", cubierta };
+}
+window.hfDivisaDeNombre = hfDivisaDeNombre;
+
+// En qué moneda pintar una clase según el interruptor.
+function hfDivisaObjetivo(divisaClase){ return HF_DIVISA.modo === "EUR" ? "EUR" : (divisaClase || "EUR"); }
+
+// Texto corto para el nombre de una serie: «USD», «EUR (desde USD)».
+function hfDivisaEtiqueta(info){
+  if (!info || !info.divisa) return "";
+  return info.divisa + (info.divisa !== info.clase ? " (desde " + info.clase + ")" : "");
+}
+
+// Pinta el chip de la pestaña Fondo con lo que lleva STATE.hfDivisa (lo pone quien carga el fondo).
+function hfDivisaPintar(){
+  const el = document.getElementById("hfDivChip");
+  if (!el) return;
+  const info = (typeof STATE !== "undefined" && STATE.hfDivisa) || null;
+  if (!info || !info.divisa){ el.style.display = "none"; el.innerHTML = ""; return; }
+  const conv = info.divisa !== info.clase;
+  let html = '<b class="hfDivCod">' + escapeHTML(info.divisa) + '</b>'
+    + '<span class="hfDivTxt">' + (conv ? "convertida desde la clase en " + escapeHTML(info.clase) : "moneda de la clase") + '</span>';
+  if (info.clase !== "EUR") html += '<span class="hfDivTxt">' + (info.cubierta ? "· clase cubierta" : "· clase sin cubrir") + '</span>';
+  if (info.aviso) html += '<span class="hfDivAviso">' + escapeHTML(info.aviso) + '</span>';
+  if (info.clase !== "EUR" && info.puedeCambiar)
+    html += '<button type="button" class="hfDivBtn" onclick="hfDivisaCambiar()">' + (conv ? "Ver en " + escapeHTML(info.clase) : "Ver en EUR") + '</button>';
+  el.innerHTML = html;
+  el.style.display = "";
+}
+
+// Interruptor: cambia el modo, vacía la caché y vuelve a cargar lo que haya del datapack en cada pestaña.
+async function hfDivisaCambiar(){
+  HF_DIVISA.modo = HF_DIVISA.modo === "EUR" ? "clase" : "EUR";
+  try{
+    const u = new URL(location.href);
+    if (HF_DIVISA.modo === "EUR") u.searchParams.set("divisa", "EUR"); else u.searchParams.delete("divisa");
+    history.replaceState(null, "", u.toString());
+  }catch(_){}
+  if (DATAPACK.cache) DATAPACK.cache.clear();
+  const porIsin = isin => (DATAPACK.funds || []).find(f => String(f.isin||"").toUpperCase() === String(isin||"").toUpperCase());
+  // Fondo
+  const k = (typeof STATE !== "undefined" && STATE.sourceKey) || "";
+  const f1 = /^repo\|/.test(k) ? porIsin(k.slice(5)) : null;
+  if (f1){
+    Object.assign(REPO_CTX, { kind:"screen1", slot:null, isBench:false, screenId:"screen1", role:"fund" });
+    await repoPickerSelect(f1);
+  }
+  // Comparación
+  if (typeof CMP !== "undefined" && Array.isArray(CMP.repoFunds) && CMP.repoFunds.some(p => p && p.hfDivisa)){
+    for (let i = 0; i < CMP.repoFunds.length; i++){
+      const p = CMP.repoFunds[i]; const f = p && p.hfDivisa ? porIsin(p.hfDivisa.isin) : null;
+      if (f) CMP.repoFunds[i] = await repoParsedForFund(f, "screen2", "fund");
+    }
+    await cmpHandleInputs();
+  }
+}
+window.hfDivisaCambiar = hfDivisaCambiar;
+
 async function repoParsedForFund(fund, screenId, role){
   const outType = (REPO_CTX && REPO_CTX.output) ? REPO_CTX.output : (DATAPACK.preferredOutput || "tr");
 
-  // Cache parsed bundles by fund key + screenId + role + output
-  const cacheKey = `${fund.key}||${screenId||""}||${role||"fund"}||${outType}`;
+  // Moneda de la clase y moneda en la que hay que pintar (encargo #1272).
+  const fichaDiv = hfDivisaNorm(fund.attrs && fund.attrs.divisa);
+  const clase = hfDivisaDeNombre(`${fund.name||""} ${fund.classText && fund.classText !== "—" ? fund.classText : ""}`, fichaDiv);
+  const objetivo = hfDivisaObjetivo(clase.divisa);
+
+  // Cache parsed bundles by fund key + screenId + role + output + divisa
+  const cacheKey = `${fund.key}||${screenId||""}||${role||"fund"}||${outType}||${objetivo}`;
   if (DATAPACK.cache.has(cacheKey)) return DATAPACK.cache.get(cacheKey);
 
-  const built = await repoBuildSeriesForFund(fund, outType);
+  // Lo guardado está en EUR salvo que la ficha diga otra moneda (ver la cabecera del módulo de divisa).
+  const guardadaEnEur = !fichaDiv || fichaDiv === "EUR";
+  let built = null, divisaReal = objetivo, aviso = "";
+  const esIsin = /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(String(fund.isin||""));
+  if ((objetivo !== "EUR" || !guardadaEnEur) && esIsin && typeof window.hfMstSerieEn === "function"){
+    try{
+      const rows = await window.hfMstSerieEn(fund.isin, objetivo);
+      const s = rows.map(r => ({date: new Date(r.date), nav: Number(r.value)})).filter(p => Number.isFinite(p.nav) && p.nav > 0 && !isNaN(p.date));
+      if (s.length >= 10) built = { series: dedupeSort(s), invalid: 0 };
+      else aviso = `Morningstar no devuelve la serie en ${objetivo}; se muestra la guardada.`;
+    }catch(e){
+      console.warn("[divisa] serie en " + objetivo + " de " + fund.isin + " no disponible:", e);
+      aviso = `No se pudo bajar la serie en ${objetivo}; se muestra la guardada.`;
+    }
+  }
+  if (!built){
+    built = await repoBuildSeriesForFund(fund, outType);
+    divisaReal = guardadaEnEur ? "EUR" : fichaDiv;
+  }
   if (!built.series || built.series.length < 10) throw new Error("Serie demasiado corta para este fondo.");
 
   // outliers first
@@ -7535,7 +7665,7 @@ async function repoParsedForFund(fund, screenId, role){
   // DQ only outside screen3 (same rule as parseInvestingFile)
   let seriesDQ = seriesFixed;
   if (screenId !== "screen3"){
-    const dqCfg = await ensureDQ(`repo|${fund.key}|${outType}`, seriesFixed, screenId || "screen1");
+    const dqCfg = await ensureDQ(`repo|${fund.key}|${outType}` + (divisaReal !== "EUR" ? `|${divisaReal}` : ""), seriesFixed, screenId || "screen1");
     seriesDQ = applyDQ(seriesFixed, dqCfg);
   }
 
@@ -7544,8 +7674,13 @@ async function repoParsedForFund(fund, screenId, role){
   const monthlySeries = monthEnd(seriesDQ);
   const freqSegs = freqSegments(seriesDQ);
 
+  const hfDivisa = { isin: fund.isin, divisa: divisaReal, clase: clase.divisa, cubierta: clase.cubierta, aviso,
+                     puedeCambiar: esIsin && clase.divisa !== "EUR" };
+  // La divisa REAL de la serie, para el indicador de memoria y para el nombre que sale en leyendas y tablas.
+  try { (window.__hfDivisaSerie = window.__hfDivisaSerie || {})[String(fund.isin).toUpperCase()] = divisaReal; } catch (_) {}
   const out = {
-    name: `${fund.name} · ${fund.classText}`.trim(),
+    name: `${fund.name} · ${fund.classText} · ${hfDivisaEtiqueta(hfDivisa)}`.trim(),
+    hfDivisa,
     fileName: `repo:${fund.isin}`,
     series: seriesDQ,
     dailyIdx, dailySeries, monthlySeries, freqSegs,
@@ -8001,6 +8136,7 @@ async function repoPickerSelect(fund){
       // Set sourceMeta so broker check and Excel export work correctly
       STATE.sourceName = parsed.name || fund.name || "";
       STATE.sourceKey  = `repo|${fund.isin}`;
+      STATE.hfDivisa   = parsed.hfDivisa || null;
       STATE.sourceMeta = {
         provider: "Datapack",
         name:     fund.name || parsed.name || "",
@@ -12876,6 +13012,12 @@ async function mstDoSearch(){
     return dedup;
   }
 
+  // Serie completa de un ISIN en la moneda pedida, con la misma mezcla que guarda el datapack (encargo #1272).
+  window.hfMstSerieEn = async function(isin, ccy){
+    const [d, w, m] = await Promise.all(["daily","weekly","monthly"].map(fq => dpFetchSeries(isin, ccy, fq).catch(() => [])));
+    return dpMerge(d, w, m);
+  };
+
   async function dpProcessOneIsin(isin){
     const meta = await dpFetchMeta(isin);
     let daily=[], weekly=[], monthly=[];
@@ -13353,9 +13495,11 @@ async function mstDoSearch(){
   }
 
   // ── Sync DP store → DATAPACK (so repo picker can see in-memory funds) ──
-  function dpSyncToDatapack(){
+  // opts.sinGuardar: lo que se acaba de bajar de la nube no se vuelve a subir (antes, cada apertura
+  // reenviaba los ~700 fondos a Supabase).
+  function dpSyncToDatapack(opts){
     if (typeof DATAPACK === "undefined") return;
-    gistAutoSave();
+    if (!(opts && opts.sinGuardar)) gistAutoSave();
 
     // Set format to stacked so repoBuildSeriesForFund uses seriesMap
     DATAPACK.format = "stacked";
@@ -13596,43 +13740,75 @@ async function mstDoSearch(){
     sbSaving=false;
   }
 
+  // ---- Lectura de la tabla funds de Supabase (encargo #1272) ----
+  // Pedir todo de una vez (~700 fondos, ~150 MB) se pasa del tiempo de Supabase y da 500: así estuvo
+  // el arranque automático, que se lo tragaba sin decir nada (0 fondos en memoria y ?action=… en error).
+  // Ahora va por páginas de 25, de dos en dos y con reintentos; un fallo se dice, no se calla.
+  const SB_PAG = 25, SB_HILOS = 2, SB_REINTENTOS = 3;
+  async function sbPedir(q){
+    let ultimo = null;
+    for (let i = 0; i < SB_REINTENTOS; i++){
+      try{
+        const r = await fetch(SB_URL + "/rest/v1/funds?" + q, {headers: SB_HDR()});
+        if (r.ok) return await r.json();
+        ultimo = new Error("HTTP " + r.status);
+      }catch(e){ ultimo = e; }
+      await new Promise(res => setTimeout(res, 800 * (i + 1)));
+    }
+    throw ultimo || new Error("sin respuesta");
+  }
+  function sbGuardarEnStore(data){
+    (data || []).forEach(f => { if (f && f.isin) store[f.isin] = {meta: f.meta || {}, rows: f.rows || [], updatedAt: Date.now()}; });
+  }
+  async function sbBajarTodo(onAvance){
+    const lista = await sbPedir("select=isin&order=isin&limit=10000");
+    const n = Array.isArray(lista) ? lista.length : 0;
+    const offs = []; for (let o = 0; o < n; o += SB_PAG) offs.push(o);
+    let hechos = 0;
+    const hilo = async () => {
+      while (offs.length){
+        const o = offs.shift();
+        sbGuardarEnStore(await sbPedir("select=isin,meta,rows&order=isin&limit=" + SB_PAG + "&offset=" + o));
+        hechos += SB_PAG; if (onAvance) onAvance(Math.min(hechos, n), n);
+      }
+    };
+    await Promise.all(Array.from({length: SB_HILOS}, hilo));
+    return n;
+  }
+
   // ---- Manual download ----
   async function gistDownload(){
     dpSetStatus("info","☁️ Descargando de la nube…");
     try{
-      // Paginado (25/pág) para no pedir un único payload gigante (evita 500 por tamaño).
-      let off=0, total=0;
-      while(true){
-        const r=await fetch(SB_URL+"/rest/v1/funds?select=isin,meta,rows&order=isin&limit=25&offset="+off,{headers:SB_HDR()});
-        if(!r.ok) throw new Error("HTTP "+r.status);
-        const data=await r.json();
-        if(!Array.isArray(data)||!data.length) break;
-        data.forEach(f=>{ if(f.isin) store[f.isin]={meta:f.meta||{},rows:f.rows||[],updatedAt:Date.now()}; });
-        total+=data.length; off+=25;
-        dpSetStatus("info","☁️ "+total+" fondos…");
-        if(data.length<25) break;
-      }
+      const total = await sbBajarTodo((h, n) => dpSetStatus("info","☁️ " + h + "/" + n + " fondos…"));
       if(!total){ dpSetStatus("warn","No hay fondos en la nube todavía."); return; }
-      dpSyncToDatapack(); dpUpdateStats(); dpRenderFundsList();
+      dpSyncToDatapack({sinGuardar:true}); dpUpdateStats(); dpRenderFundsList();
       dpSetStatus("ok","☁️ "+total+" fondos cargados de la nube.");
     }catch(e){ dpSetStatus("warn","Error: "+e.message); }
   }
 
   // ---- Auto-load on page open ----
+  // Si la URL trae ?isins=…, esos fondos se bajan primero (una consulta) para que ?action=… no espere al resto.
   async function gistAutoLoad(){
     if(Object.keys(store).length>0) return;
     try{
-      const r=await fetch(SB_URL+"/rest/v1/funds?select=isin,meta,rows&limit=1000",{headers:SB_HDR()});
-      if(!r.ok) return;
-      const data=await r.json();
-      if(!Array.isArray(data)||!data.length) return;
-      data.forEach(f=>{ if(f.isin) store[f.isin]={meta:f.meta||{},rows:f.rows||[],updatedAt:Date.now()}; });
-      dpSyncToDatapack(); dpUpdateStats(); dpRenderFundsList();
+      let pedidos = [];
+      try{ pedidos = (new URLSearchParams(location.search).get("isins") || "").split(",").map(x => x.trim().toUpperCase()).filter(x => /^[A-Z0-9_\-]{4,20}$/.test(x)); }catch(_){}
+      if (pedidos.length){
+        sbGuardarEnStore(await sbPedir("select=isin,meta,rows&isin=in.(" + pedidos.map(encodeURIComponent).join(",") + ")"));
+        if (Object.keys(store).length){ dpSyncToDatapack({sinGuardar:true}); dpUpdateStats(); }
+      }
+      const total = await sbBajarTodo((h, n) => dpSetStatus("info","☁️ Cargando la nube: " + h + "/" + n + " fondos…"));
+      if(!total) return;
+      dpSyncToDatapack({sinGuardar:true}); dpUpdateStats(); dpRenderFundsList();
       setTimeout(()=>{
-        dpSetStatus("ok","☁️ "+data.length+" fondos cargados automáticamente de la nube.");
+        dpSetStatus("ok","☁️ "+total+" fondos cargados automáticamente de la nube.");
         setTimeout(()=>{ const el=$("dpStatus"); if(el&&el.innerHTML.includes("nube")) el.style.display="none"; },6000);
       },400);
-    }catch(_){}
+    }catch(e){
+      console.error("[datapack] carga desde Supabase:", e);
+      dpSetStatus("warn","☁️ No se pudo cargar el repositorio de la nube (" + (e && e.message || e) + "). Prueba «Descargar» en 📦 Gestionar.");
+    }
   }
 
   // ---- Auto-completar series desde Morningstar (puente fund-analyzer) ----
@@ -13695,7 +13871,11 @@ async function mstDoSearch(){
     if(importFile) importFile.addEventListener("change",e=>dpImport(e.target.files?.[0]));
 
     // Initial render — sync embedded data to DATAPACK on startup
-    dpSyncToDatapack();
+    // Sin guardar (encargo #1274): al abrir no ha cambiado nada. Antes esta llamada programaba la subida
+    // diferida (sbAutoSave, 1,5 s) y, para cuando saltaba, gistAutoLoad ya había bajado los fondos de la
+    // URL y las primeras páginas: se reescribían en Supabase tal cual al abrir la página (y una copia vieja
+    // podía pisar los puntos que el refresco nocturno acababa de añadir a la tabla funds).
+    dpSyncToDatapack({sinGuardar:true});
     dpUpdateStats();
     dpRenderFundsList();
 
@@ -16469,6 +16649,7 @@ body.pdfExporting .pdfPairCard .pill {
     STATE.freqSegs = parsed.freqSegs;
     STATE.sourceName = (parsed.meta && parsed.meta.name) || parsed.name || isin;
     STATE.sourceKey = ((parsed.meta && parsed.meta.provider) === "Morningstar" ? "mstlegacy|" : "repo|") + isin;
+    STATE.hfDivisa = parsed.hfDivisa || null;
     STATE.sourceMeta = {
       provider: (parsed.meta && parsed.meta.provider) || "Datapack",
       name: (parsed.meta && parsed.meta.name) || parsed.name || "",
