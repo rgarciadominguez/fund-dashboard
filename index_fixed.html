@@ -13871,7 +13871,11 @@ async function mstDoSearch(){
     if(importFile) importFile.addEventListener("change",e=>dpImport(e.target.files?.[0]));
 
     // Initial render — sync embedded data to DATAPACK on startup
-    dpSyncToDatapack();
+    // Sin guardar (encargo #1274): al abrir no ha cambiado nada. Antes esta llamada programaba la subida
+    // diferida (sbAutoSave, 1,5 s) y, para cuando saltaba, gistAutoLoad ya había bajado los fondos de la
+    // URL y las primeras páginas: se reescribían en Supabase tal cual al abrir la página (y una copia vieja
+    // podía pisar los puntos que el refresco nocturno acababa de añadir a la tabla funds).
+    dpSyncToDatapack({sinGuardar:true});
     dpUpdateStats();
     dpRenderFundsList();
 
