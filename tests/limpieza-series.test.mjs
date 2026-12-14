@@ -1,0 +1,50 @@
+// Limpieza de series compartida (encargo #1324): node tests/limpieza-series.test.mjs
+// Saca hfLimpiarSerie / fixOutliers de index_fixed.html y comprueba que dejan EXACTAMENTE lo mismo que la
+// implementación de referencia de fund-analyzer (tools/morningstar_daily.py: limpiar_serie) en los casos
+// compartidos: tests/limpieza_series_casos.json, copia tal cual del de fund-analyzer (la misma copia usa
+// tests/test_limpieza_serie.php de horfin_seguimiento para la ficha «Ver» del portal).
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const H = fs.readFileSync(new URL("../index_fixed.html", import.meta.url), "utf8");
+const CASOS = JSON.parse(fs.readFileSync(new URL("./limpieza_series_casos.json", import.meta.url), "utf8"));
+function sacar(nombre){
+  const at = H.indexOf("function " + nombre + "(");
+  assert.ok(at >= 0, "no encuentro " + nombre);
+  let i = H.indexOf("{", at), dep = 0, j = i;
+  for (; j < H.length; j++){ if (H[j] === "{") dep++; else if (H[j] === "}"){ dep--; if (!dep) break; } }
+  return H.slice(at, j + 1);
+}
+const c0 = H.indexOf("const HF_LIMPIEZA = ");
+const constante = H.slice(c0, H.indexOf("};", c0) + 2);
+const F = new Function(constante + "\n" + sacar("hfLimpiarSerie") + "\n" + sacar("hfLimpiezaTexto") + "\n" + sacar("fixOutliers")
+  + "\nreturn {HF_LIMPIEZA, hfLimpiarSerie, hfLimpiezaTexto, fixOutliers};")();
+
+let n = 0;
+// Los umbrales son los de la referencia.
+assert.deepEqual(F.HF_LIMPIEZA, CASOS.parametros, "umbrales distintos de los de fund-analyzer"); n++;
+
+const aSerie = c => c.serie.map(([d, v]) => ({ date: new Date(d + "T00:00:00Z"), nav: v }));
+for (const c of CASOS.casos){
+  const r = F.hfLimpiarSerie(aSerie(c));
+  const quedan = new Set(r.series.map(p => p.date.toISOString().slice(0, 10)));
+  const excluidos = c.serie.map(p => p[0]).filter(d => !quedan.has(d)).sort();
+  assert.equal(r.corte, c.esperado.corte, c.id + ": corte"); n++;
+  assert.deepEqual(excluidos, c.esperado.excluidos, c.id + ": fechas excluidas"); n++;
+  assert.equal(r.tramos.length, c.esperado.tramos.length, c.id + ": nº de tramos"); n++;
+  r.tramos.forEach((t, k) => {
+    const e = c.esperado.tramos[k];
+    assert.deepEqual([t.desde, t.hasta, t.puntos], [e.desde, e.hasta, e.puntos], c.id + ": tramo " + k); n++;
+    assert.ok(Math.abs(t.extremo_pct - e.extremo_pct) < 0.006, c.id + ": extremo_pct " + t.extremo_pct + " vs " + e.extremo_pct); n++;
+  });
+  // fixOutliers (lo que usan todas las pantallas) es esa misma limpieza.
+  const fx = F.fixOutliers(aSerie(c));
+  assert.equal(fx.series.length, c.serie.length - c.esperado.excluidos.length, c.id + ": fixOutliers"); n++;
+  assert.equal(!!fx.limpieza.texto, !!(c.esperado.corte || c.esperado.tramos.length), c.id + ": aviso en pantalla"); n++;
+}
+// Lo que se enseña en pantalla para DWS.
+const dws = F.fixOutliers(aSerie(CASOS.casos.find(c => c.id.startsWith("DWS"))));
+assert.match(dws.limpieza.texto, /anterior al 04\/01\/1999/); n++;
+// Entrada desordenada: se ordena antes (como la referencia).
+const des = aSerie(CASOS.casos[0]).reverse();
+assert.equal(F.hfLimpiarSerie(des).corte, CASOS.casos[0].esperado.corte); n++;
+console.log("OK: " + n + " comprobaciones");
