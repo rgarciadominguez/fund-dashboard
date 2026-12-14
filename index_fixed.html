@@ -1690,14 +1690,23 @@ function hfFilasTotal(rows, eventos){
    2) Pico que revierte: salto DIARIO ≥ 15 % que hace ≥ 70 % de una excursión ≥ 20 % y que en ≤ 21 días naturales
       deshace ≥ 90 % y vuelve al nivel de partida: esos puntos se excluyen. Un desplome real (marzo-2020) se hace
       con muchos días malos, no con un salto, y no se toca.
+   0) Cambio de política (encargo #1345): si el fondo trae `inicioPolitica` (meta.inicioPolitica, fecha del cambio de
+      política de inversión que documenta la CNMV; la pone fund-analyzer, tools/cnmv_politica), lo anterior era OTRO
+      fondo y se quita ANTES de las reglas 1 y 2.
    No cambies un umbral aquí: se cambia en fund-analyzer, se regenera el fichero de casos y se copian las tres. */
 const HF_LIMPIEZA = { salto_diario_max: 0.40, pico_salto_min: 0.15, pico_excursion_min: 0.20, pico_parte_brusca: 0.70,
                       pico_dias_max: 21, pico_paso_diario_dias: 5, pico_reversion_min: 0.90, pico_desvio_final: 0.50 };
-function hfLimpiarSerie(series){
+function hfLimpiarSerie(series, inicioPolitica){
   const P = HF_LIMPIEZA, DIA = 86400000;
-  const s0 = (series || []).slice().sort((a, b) => a.date - b.date);
+  let s0 = (series || []).slice().sort((a, b) => a.date - b.date);
   const dias = (a, b) => Math.round((b.date.getTime() - a.date.getTime()) / DIA);
   const fecha = p => p.date.toISOString().slice(0, 10);
+  // 0) cambio de política: solo cuenta si había algo antes de la fecha
+  let politica = null;
+  if (inicioPolitica && s0.length && fecha(s0[0]) < inicioPolitica){
+    s0 = s0.filter(p => fecha(p) >= inicioPolitica);
+    politica = inicioPolitica;
+  }
   // 1) rupturas
   let corte = null;
   for (let i = 1; i < s0.length; i++){
@@ -1747,26 +1756,30 @@ function hfLimpiarSerie(series){
     }
     s = out;
   }
-  return { series: s, corte: corte === null ? null : fecha(s0[corte]), tramos };
+  return { series: s, corte: corte === null ? null : fecha(s0[corte]), tramos, politica };
 }
 // Una línea en llano de lo que se ha excluido (vacía si nada): la enseñan el chip del fondo y la carga de CSV.
 function hfLimpiezaTexto(r){
-  if (!r || (!r.corte && !(r.tramos || []).length)) return "";
+  if (!r || (!r.corte && !r.politica && !(r.tramos || []).length)) return "";
   const f = d => d.slice(8, 10) + "/" + d.slice(5, 7) + "/" + d.slice(0, 4);
+  const pol = r.politica ? "Cambio de política de inversión registrado en la CNMV el " + f(r.politica)
+    + ": lo anterior era otro fondo y no cuenta." : "";
+  if (!r.corte && !(r.tramos || []).length) return pol;
   const partes = [];
   if (r.corte) partes.push("se descarta lo anterior al " + f(r.corte) + " (salto de más del " + Math.round(HF_LIMPIEZA.salto_diario_max * 100) + " % en un día)");
   (r.tramos || []).forEach(t => partes.push("se excluye del " + f(t.desde) + " al " + f(t.hasta) + " (pico de "
     + String(t.extremo_pct).replace(".", ",") + " % que se deshace)"));
-  return "Dato dudoso en la serie: " + partes.join(" · ") + ".";
+  return (pol ? pol + " " : "") + "Dato dudoso en la serie: " + partes.join(" · ") + ".";
 }
 
 /* ---------- filtro de errores de dato (Outliers ON): la limpieza compartida de arriba ---------- */
-function fixOutliers(series){
-  const r = hfLimpiarSerie(series);
+function fixOutliers(series, inicioPolitica){
+  const r = hfLimpiarSerie(series, inicioPolitica);
   const actions = [];
+  if (r.politica) actions.push({ type: "politica", fecha: r.politica });
   if (r.corte) actions.push({ type: "corte", fecha: r.corte });
   r.tramos.forEach(t => actions.push(Object.assign({ type: "pico" }, t)));
-  return { series: r.series.map(p => ({ ...p })), actions, limpieza: { corte: r.corte, tramos: r.tramos, texto: hfLimpiezaTexto(r) } };
+  return { series: r.series.map(p => ({ ...p })), actions, limpieza: { corte: r.corte, tramos: r.tramos, politica: r.politica, texto: hfLimpiezaTexto(r) } };
 }
 
 /* ---------- detect daily segment ---------- */
@@ -7772,7 +7785,7 @@ async function repoParsedForFund(fund, screenId, role){
   if (!built.series || built.series.length < 10) throw new Error("Serie demasiado corta para este fondo.");
 
   // outliers first
-  const fixed0 = fixOutliers(built.series);
+  const fixed0 = fixOutliers(built.series, fund.inicioPolitica);
   let seriesFixed = fixed0.series;
 
   // DQ only outside screen3 (same rule as parseInvestingFile)
@@ -8442,7 +8455,7 @@ async function repoAnalyzeDatapackToExcel(){
       let series = built.series || [];
       if (series.length >= 10){
         // outliers fix (same as dashboard)
-        const fixed = fixOutliers(series);
+        const fixed = fixOutliers(series, fund.inicioPolitica);
         series = fixed.series || series;
 
         // ensure end date <= maxDate
@@ -13698,6 +13711,7 @@ async function mstDoSearch(){
         classText: classText || "—",
         classNorm: cNorm,
         isin,
+        inicioPolitica: meta.inicioPolitica || null,   // corte por cambio de política (fund-analyzer, encargo #1345)
         attrs: {
           categoria:     meta.categoria    || meta.category   || "",
           tipoactivo:    meta.tipoActivo   || meta.assetType  || "",
