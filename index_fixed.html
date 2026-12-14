@@ -1625,6 +1625,62 @@ function isMonthComplete(d){
   return d.getUTCDate() >= (last-3);
 }
 
+/* ---------- rentabilidad total con repartos COMPARTIDA (encargo #1327) ----------
+   La serie de un fondo es la RENTABILIDAD TOTAL (repartos reinvertidos), no el valor liquidativo: en una clase de
+   reparto el VL cae cada vez que reparte y los backtests y comparaciones salían 3-5 puntos al año por debajo (IBEX 35
+   ETF). Es el MISMO cálculo que fund-analyzer (tools/morningstar_daily.py: eventos_reparto / aplicar_repartos, la
+   referencia; también lo usa para las series que guarda aquí) y que la ficha «Ver» del portal; las tres pasan los
+   mismos casos: tests/repartos_casos.json (copia tal cual del de fund-analyzer; node tests/repartos.test.mjs).
+   Regla: el cociente timeseries_growth / timeseries_price (misma divisa) solo cambia cuando el fondo reparte; si se
+   aparta más del umbral del último nivel hay un reparto (salto = cociente nuevo / nivel). Serie = VL × producto de
+   los saltos hasta cada fecha: arranca en el primer VL y en ACUMULACIÓN es exactamente el VL. Las filas de una clase
+   de reparto llevan además el VL puro en `vl`. No cambies el umbral aquí: se cambia en fund-analyzer. */
+const HF_REPARTOS = { umbral_reparto: 0.001 };
+function hfOrdenFecha(a, b){ return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1]; }
+// price, growth = [["AAAA-MM-DD", v], …] → [["AAAA-MM-DD", salto], …]
+function hfEventosReparto(price, growth){
+  const g = new Map((growth || []).map(p => [p[0], p[1]]));
+  const out = []; let nivel = null;
+  for (const [t, p] of (price || []).slice().sort(hfOrdenFecha)){
+    const gv = g.get(t);
+    if (!gv || !p) continue;
+    const r = gv / p;
+    if (nivel === null) nivel = r;
+    else if (Math.abs(r / nivel - 1) > HF_REPARTOS.umbral_reparto){ out.push([t, r / nivel]); nivel = r; }
+  }
+  return out;
+}
+// pares = [[price, growth] de la frecuencia más fina a la más gruesa]: de las gruesas, solo los saltos anteriores
+// al primer dato común de las más finas.
+function hfEventosRepartoCombinados(pares){
+  let out = [], desde = null;
+  for (const [price, growth] of pares){
+    const g = new Set((growth || []).map(p => p[0]));
+    const comunes = (price || []).slice().sort(hfOrdenFecha).map(p => p[0]).filter(t => g.has(t));
+    if (!comunes.length) continue;
+    out = out.concat(hfEventosReparto(price, growth).filter(e => desde === null || e[0] < desde));
+    desde = desde === null ? comunes[0] : (comunes[0] < desde ? comunes[0] : desde);
+  }
+  return out.sort(hfOrdenFecha);
+}
+// puntos [["AAAA-MM-DD", vl]] → [["AAAA-MM-DD", vl × saltos con fecha ≤ la del punto]] (ni quita ni añade puntos)
+function hfAplicarRepartos(puntos, eventos){
+  const ev = (eventos || []).slice().sort(hfOrdenFecha);
+  let k = 1, i = 0;
+  return (puntos || []).slice().sort(hfOrdenFecha).map(([t, v]) => {
+    while (i < ev.length && ev[i][0] <= t){ k *= ev[i][1]; i++; }
+    return [t, v * k];
+  });
+}
+// Filas {date, freq, value=VL} ordenadas → value = rentabilidad total y, si difiere, el VL puro en `vl`.
+function hfFilasTotal(rows, eventos){
+  const tot = hfAplicarRepartos((rows || []).map(r => [r.date, r.value]), eventos);
+  return (rows || []).map((r, k) => {
+    const v = tot[k][1];
+    return Math.round(v * 1e4) !== Math.round(r.value * 1e4) ? { ...r, value: v, vl: r.value } : r;
+  });
+}
+
 /* ---------- limpieza de series COMPARTIDA (encargo #1324) ----------
    La MISMA regla que fund-analyzer (tools/morningstar_daily.py: limpiar_serie, la implementación de referencia) y
    que la ficha «Ver» del portal (HF_Seg_Ficha_Fondo::limpiar). Las tres pasan los mismos casos:
@@ -10771,8 +10827,8 @@ y0.addEventListener("change", ()=>computeAndRender());
     return base + "?" + params.toString();
   }
 
-  async function mstFetchLegacy(isin, ccy, freq){
-    const url = mstLegacyUrl(isin, ccy, freq);
+  // Descarga un compactJSON de Morningstar: directo (rápido desde https://) y, si falla, por los proxies de file://.
+  async function mstBajarCompacto(url){
     let arr = null;
     // 1) Try direct fetch (fast, ~700ms, works from https://)
     try {
@@ -10798,10 +10854,11 @@ y0.addEventListener("change", ()=>computeAndRender());
         } catch(_) {}
       }
     }
-    if (!arr) throw new Error("Morningstar: no se pudo obtener datos");
-    if (!Array.isArray(arr)) throw new Error("Morningstar: formato inesperado");
+    return arr;
+  }
+  function mstPuntos(arr){
     const pts = [];
-    for (const it of arr){
+    for (const it of (Array.isArray(arr) ? arr : [])){
       if (!Array.isArray(it) || it.length < 2) continue;
       const ts = Number(it[0]);
       const v  = Number(it[1]);
@@ -10811,6 +10868,29 @@ y0.addEventListener("change", ()=>computeAndRender());
       const d = new Date(Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth(), d0.getUTCDate()));
       pts.push({date:d, nav:v});
     }
+    return pts;
+  }
+
+  async function mstFetchLegacy(isin, ccy, freq){
+    const url = mstLegacyUrl(isin, ccy, freq);
+    const arr = await mstBajarCompacto(url);
+    if (!arr) throw new Error("Morningstar: no se pudo obtener datos");
+    if (!Array.isArray(arr)) throw new Error("Morningstar: formato inesperado");
+    const pts = mstPuntos(arr);
+    // RENTABILIDAD TOTAL (encargo #1327): los saltos de reparto salen de timeseries_growth (misma divisa y
+    // frecuencia) y se aplican al VL (hfEventosReparto / hfAplicarRepartos, el cálculo común con fund-analyzer y
+    // la ficha del portal). El VL puro queda en p.vl donde difiere. Sin growth, el VL tal cual.
+    try {
+      const iso = p => p.date.toISOString().slice(0, 10);
+      const g = mstPuntos(await mstBajarCompacto(url.replace("/timeseries_price/", "/timeseries_growth/")));
+      if (g.length){
+        const ev = hfEventosReparto(pts.map(p => [iso(p), p.nav]), g.map(p => [iso(p), p.nav]));
+        if (ev.length){
+          const tot = new Map(hfAplicarRepartos(pts.map(p => [iso(p), p.nav]), ev));
+          for (const p of pts){ const v = tot.get(iso(p)); if (v && v !== p.nav){ p.vl = p.nav; p.nav = v; } }
+        }
+      }
+    } catch(e) { console.warn("[repartos] " + isin + " " + freq + ": sin serie con repartos, se usa el VL", e); }
     const series = (typeof dedupeSort==="function") ? dedupeSort(pts) : pts.sort((a,b)=>a.date-b.date);
     return {series, url};
   }
@@ -12162,7 +12242,7 @@ async function mstDoSearch(){
               <div id="mstStatus" class="msg info" style="margin-top:10px;display:none;"></div>
 
               <div class="note" style="margin-top:10px;">
-                Histórico (carga): <code>lt.morningstar.com/api/rest.svc/timeseries_price/klr5zyak8x</code> (output <code>compactJSON</code>).<br/>
+                Histórico (carga): <code>lt.morningstar.com/api/rest.svc/timeseries_price/klr5zyak8x</code> (valor liquidativo) + <code>timeseries_growth</code> (repartos reinvertidos): la serie es la rentabilidad total (output <code>compactJSON</code>).<br/>
                 Búsqueda: <code>global.morningstar.com/api/v1/es/tools/screener/_data</code>.
               </div>
             </div>
@@ -13036,7 +13116,7 @@ async function mstDoSearch(){
     return dedup;
   }
 
-  async function dpFetchSeries(isin, ccy, freq){
+  async function dpFetchSeries(isin, ccy, freq, tipo){
     const params = new URLSearchParams({id:isin,idtype:"Isin",frequency:freq,startDate:"1900-01-01",outputType:"compactJSON"});
     // LA DIVISA NO ES OPCIONAL (28-sep-2026). lt.morningstar.com es britanico: sin currencyId
     // devuelve la serie convertida a LIBRAS, sin avisar y sin error. En LU1694789535 se veia
@@ -13052,7 +13132,9 @@ async function mstDoSearch(){
     // ficha del fondo puede decir USD y la serie venir en EUR (o al reves), y lo que importa
     // es con que se pidio, no lo que pone en la ficha.
     try { (window.__hfDivisaSerie = window.__hfDivisaSerie || {})[String(isin).toUpperCase()] = cur; } catch (_) {}
-    const url = "https://lt.morningstar.com/api/rest.svc/timeseries_price/klr5zyak8x?" + params.toString();
+    // tipo "growth" = con repartos reinvertidos (solo para sacar los saltos de reparto: dpSerieTotal).
+    const url = "https://lt.morningstar.com/api/rest.svc/" + (tipo === "growth" ? "timeseries_growth" : "timeseries_price")
+      + "/klr5zyak8x?" + params.toString();
     return dpParseCompact(dpSafeJson(await dpFetchText(url)));
   }
 
@@ -13070,19 +13152,26 @@ async function mstDoSearch(){
     return dedup;
   }
 
+  // Serie de RENTABILIDAD TOTAL de un ISIN (encargo #1327): VL diario/semanal/mensual mezclado (dpMerge) y los
+  // saltos de reparto sacados de timeseries_growth en las mismas frecuencias (hfEventosRepartoCombinados).
+  // Si Morningstar no da growth, el VL tal cual (en acumulación es lo mismo).
+  async function dpSerieTotal(isin, ccy){
+    const fqs = ["daily", "weekly", "monthly"];
+    const precio = await Promise.all(fqs.map(fq => dpFetchSeries(isin, ccy, fq).catch(() => [])));
+    const growth = await Promise.all(fqs.map(fq => dpFetchSeries(isin, ccy, fq, "growth").catch(() => [])));
+    const rows = dpMerge(precio[0], precio[1], precio[2]);
+    const par = s => (s || []).map(p => [p.date, p.value]);
+    return hfFilasTotal(rows, hfEventosRepartoCombinados(fqs.map((_, k) => [par(precio[k]), par(growth[k])])));
+  }
+
   // Serie completa de un ISIN en la moneda pedida, con la misma mezcla que guarda el datapack (encargo #1272).
   window.hfMstSerieEn = async function(isin, ccy){
-    const [d, w, m] = await Promise.all(["daily","weekly","monthly"].map(fq => dpFetchSeries(isin, ccy, fq).catch(() => [])));
-    return dpMerge(d, w, m);
+    return dpSerieTotal(isin, ccy);
   };
 
   async function dpProcessOneIsin(isin){
     const meta = await dpFetchMeta(isin);
-    let daily=[], weekly=[], monthly=[];
-    try{ daily   = await dpFetchSeries(isin, meta.currency, "daily");   }catch(_){}
-    try{ weekly  = await dpFetchSeries(isin, meta.currency, "weekly");  }catch(_){}
-    try{ monthly = await dpFetchSeries(isin, meta.currency, "monthly"); }catch(_){}
-    const rows = dpMerge(daily, weekly, monthly);
+    const rows = await dpSerieTotal(isin, meta.currency);     // rentabilidad total (encargo #1327)
     if(!rows.length) throw new Error("Sin histórico disponible");
     return {meta, rows};
   }
