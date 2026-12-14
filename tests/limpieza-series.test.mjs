@@ -25,10 +25,11 @@ assert.deepEqual(F.HF_LIMPIEZA, CASOS.parametros, "umbrales distintos de los de 
 
 const aSerie = c => c.serie.map(([d, v]) => ({ date: new Date(d + "T00:00:00Z"), nav: v }));
 for (const c of CASOS.casos){
-  const r = F.hfLimpiarSerie(aSerie(c));
+  const r = F.hfLimpiarSerie(aSerie(c), c.inicio_politica);
   const quedan = new Set(r.series.map(p => p.date.toISOString().slice(0, 10)));
   const excluidos = c.serie.map(p => p[0]).filter(d => !quedan.has(d)).sort();
   assert.equal(r.corte, c.esperado.corte, c.id + ": corte"); n++;
+  if (c.inicio_politica){ assert.equal(r.politica, c.esperado.politica, c.id + ": cambio de política"); n++; }
   assert.deepEqual(excluidos, c.esperado.excluidos, c.id + ": fechas excluidas"); n++;
   assert.equal(r.tramos.length, c.esperado.tramos.length, c.id + ": nº de tramos"); n++;
   r.tramos.forEach((t, k) => {
@@ -37,13 +38,17 @@ for (const c of CASOS.casos){
     assert.ok(Math.abs(t.extremo_pct - e.extremo_pct) < 0.006, c.id + ": extremo_pct " + t.extremo_pct + " vs " + e.extremo_pct); n++;
   });
   // fixOutliers (lo que usan todas las pantallas) es esa misma limpieza.
-  const fx = F.fixOutliers(aSerie(c));
+  const fx = F.fixOutliers(aSerie(c), c.inicio_politica);
   assert.equal(fx.series.length, c.serie.length - c.esperado.excluidos.length, c.id + ": fixOutliers"); n++;
-  assert.equal(!!fx.limpieza.texto, !!(c.esperado.corte || c.esperado.tramos.length), c.id + ": aviso en pantalla"); n++;
+  assert.equal(!!fx.limpieza.texto, !!(c.esperado.corte || c.esperado.politica || c.esperado.tramos.length), c.id + ": aviso en pantalla"); n++;
 }
 // Lo que se enseña en pantalla para DWS.
 const dws = F.fixOutliers(aSerie(CASOS.casos.find(c => c.id.startsWith("DWS"))));
 assert.match(dws.limpieza.texto, /anterior al 04\/01\/1999/); n++;
+// Lo que se enseña para Gestión Boutique (cambio de política, encargo #1345); sin la fecha, el pico de julio sigue.
+const gbCaso = CASOS.casos.find(c => c.id === "GB_ES0168798041_cambio_politica");
+assert.match(F.fixOutliers(aSerie(gbCaso), gbCaso.inicio_politica).limpieza.texto, /^Cambio de política de inversión registrado en la CNMV el 15\/12\/2023/); n++;
+assert.ok(F.hfLimpiarSerie(aSerie(gbCaso)).tramos.length > 0 && F.hfLimpiarSerie(aSerie(gbCaso)).politica === null); n++;
 // Entrada desordenada: se ordena antes (como la referencia).
 const des = aSerie(CASOS.casos[0]).reverse();
 assert.equal(F.hfLimpiarSerie(des).corte, CASOS.casos[0].esperado.corte); n++;
