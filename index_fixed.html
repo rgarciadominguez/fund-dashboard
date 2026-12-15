@@ -582,6 +582,11 @@ async function idxAdd(pairId,i,symbol){
 <div class="kpi"><div class="t">Volatilidad media (histórica)</div><div class="v" id="kVolAll">—</div></div>
 <div class="kpi"><div class="t">Max drawdown desde creación</div><div class="v" id="kMddAll">—</div></div>
 </div>
+<!-- Encargo #1382: los KPIs del comparador del portal, calculados por fund-analyzer (meta.kpisFA); aquí solo se leen -->
+<div id="kFaWrap" style="display:none;margin-top:10px">
+<div class="kpiNote">KPIs del comparador · calculados por fund-analyzer, los mismos que la tabla del portal (cierres mensuales)</div>
+<div class="kpis4" id="kFaRow"></div>
+</div>
 
 <div class="kpiSep"></div>
 <details style="margin-top:4px;">
@@ -1773,6 +1778,43 @@ function hfLimpiezaTexto(r){
 }
 
 /* ---------- filtro de errores de dato (Outliers ON): la limpieza compartida de arriba ---------- */
+/* KPIs DEL COMPARADOR (encargo #1382). Los calcula fund-analyzer (morningstar_daily.kpis_comparador) y se copian a
+   meta.kpisFA de cada clase (funddash_sync --kpis): el dashboard los LEE, no los recalcula, para que salgan igual que en
+   la tabla del portal. Una ventana sin historia suficiente sale «—» con el motivo, sin inventar nada.
+   → [[título, texto, ayuda]] o null si el fondo no trae KPIs. */
+const HF_KPIS_FA = [
+  ["rentab_rolling_3a", "Rent. rolling 3 años", 3, "%", "Media de las rentabilidades anualizadas de las ventanas móviles de 3 años"],
+  ["rentab_rolling_5a", "Rent. rolling 5 años", 5, "%", "Media de las rentabilidades anualizadas de las ventanas móviles de 5 años"],
+  ["rentab_rolling_10a", "Rent. rolling 10 años", 10, "%", "Media de las rentabilidades anualizadas de las ventanas móviles de 10 años"],
+  ["volatilidad", "Volatilidad media", 0, "%", "Desviación de las rentabilidades mensuales de toda la serie, anualizada"],
+  ["max_drawdown_mensual", "Máx. caída (mensual)", 0, "%", "Máxima caída desde máximos con cierres mensuales"],
+  ["sharpe_rolling_3a", "Sharpe rolling 3 años", 3, "", "Media del Sharpe de las ventanas móviles de 3 años (libre de riesgo: monetario EUR que replica el €STR)"],
+  ["sharpe_rolling_5a", "Sharpe rolling 5 años", 5, "", "Media del Sharpe de las ventanas móviles de 5 años (libre de riesgo: monetario EUR que replica el €STR)"]
+];
+function hfKpisFA(k){
+  if (!k || typeof k !== "object") return null;
+  const h = Number.isFinite(+k.historia_anios) && k.historia_anios !== null ? +k.historia_anios : null;
+  return HF_KPIS_FA.map(([clave, titulo, n, suf, ayuda]) => {
+    const v = k[clave];
+    if (v === null || v === undefined || !Number.isFinite(+v))
+      return [titulo, "—", n && h !== null && h < n ? "menos de " + n + " años de historia" : "sin dato"];
+    return [titulo, (+v).toFixed(2).replace(".", ",") + suf, ayuda];
+  });
+}
+function hfPintaKpisFA(){
+  const wrap = document.getElementById("kFaWrap"), row = document.getElementById("kFaRow");
+  if (!wrap || !row) return;
+  const key = String(STATE.sourceKey || "");
+  const m = /^(repo|mstlegacy)\|([A-Za-z]{2}[A-Za-z0-9]{10})$/.exec(key);   // fondo del repositorio o de Morningstar
+  const isin = m ? m[2].toUpperCase() : "";
+  const f = isin && window.DATAPACK && (DATAPACK.funds || []).find(x => String(x.isin || "").toUpperCase() === isin);
+  const filas = hfKpisFA(f && f.kpisFA);
+  if (!filas){ wrap.style.display = "none"; row.innerHTML = ""; return; }
+  row.innerHTML = filas.map(([t, v, a]) => '<div class="kpi" title="' + escapeHTML(a) + '"><div class="t">' + escapeHTML(t)
+    + '</div><div class="v">' + escapeHTML(v) + "</div></div>").join("");
+  wrap.style.display = "";
+}
+
 function fixOutliers(series, inicioPolitica){
   const r = hfLimpiarSerie(series, inicioPolitica);
   const actions = [];
@@ -2304,6 +2346,7 @@ document.getElementById("dlQuality").addEventListener("click", ()=>{
 /* ---------- core compute/render ---------- */
 function computeAndRender(){
   hfDivisaPintar();
+  hfPintaKpisFA();
   const mode=document.getElementById("mode").value;
   const rollWin=+document.getElementById("rollWin").value;
 
@@ -13712,6 +13755,7 @@ async function mstDoSearch(){
         classNorm: cNorm,
         isin,
         inicioPolitica: meta.inicioPolitica || null,   // corte por cambio de política (fund-analyzer, encargo #1345)
+        kpisFA: meta.kpisFA || null,                   // KPIs del comparador calculados por fund-analyzer (encargo #1382)
         attrs: {
           categoria:     meta.categoria    || meta.category   || "",
           tipoactivo:    meta.tipoActivo   || meta.assetType  || "",
