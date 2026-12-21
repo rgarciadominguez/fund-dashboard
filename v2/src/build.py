@@ -89,6 +89,64 @@ rep("""      try{
         const res = await fetch(u, {credentials:"omit", cache:"default", signal: ctl.signal});
         clearTimeout(tmr);
         if (!res.ok){ lastErr = new Error("HTTP "+res.status); if (u === url && res.status === 401) break; continue; }""")
+# INCRUSTADO EN EL PORTAL (encargo #1531, antes #1427 en index_fixed.html): ?embed=1&action=fund|compare&isins=…
+# deja solo la ficha o la comparación (sin la barra superior de la web), es de solo lectura (toda escritura devuelve 403
+# sin salir a la red) y avisa a la ventana que la incrusta por postMessage
+# {tipo:"hf-ficha-fondo", isin, estado:"cargando|listo|sin-serie|error", alto, msg}. ?tema=oscuro|claro manda el tema.
+EMBED = """<!-- FICHA INCRUSTADA (encargo #1531) -->
+<script id="hfEmbedArranque">
+(function(){
+  var p; try{ p = new URLSearchParams(location.search); }catch(_){ return; }
+  if (p.get("embed") !== "1") return;
+  window.HF_EMBED = true;
+  document.documentElement.classList.add("hfEmbed");
+  var isin = String((p.get("isins") || "").split(",")[0] || "").trim().toUpperCase();
+  var f0 = window.fetch;
+  window.fetch = function(u, o){
+    var m = String((o && o.method) || (u && u.method) || "GET").toUpperCase();
+    if (m !== "GET" && m !== "HEAD"){
+      try{ console.warn("[embed] solo lectura: " + m + " bloqueado"); }catch(_){}
+      return Promise.resolve(new Response("", {status: 403, statusText: "incrustado: solo lectura"}));
+    }
+    return f0.apply(this, arguments);
+  };
+  var ultimo = { estado: "cargando", msg: "" };
+  function alto(){ var b = document.body, d = document.documentElement; return Math.max(b ? b.scrollHeight : 0, d ? d.scrollHeight : 0); }
+  function enviar(){
+    try{ if (window.parent && window.parent !== window) window.parent.postMessage(
+      { tipo: "hf-ficha-fondo", isin: isin, estado: ultimo.estado, msg: ultimo.msg, alto: alto() }, "*"); }catch(_){}
+  }
+  window.hfEmbedAviso = function(estado, msg){ ultimo = { estado: estado, msg: String(msg || "") }; enviar(); };
+  var pend = false;
+  function programar(){ if (pend) return; pend = true; (window.requestAnimationFrame || setTimeout)(function(){ pend = false; enviar(); }); }
+  document.addEventListener("DOMContentLoaded", function(){
+    try{ new ResizeObserver(programar).observe(document.body); }catch(_){ setInterval(enviar, 1000); }
+    enviar();
+  });
+})();
+</script>
+<style id="hfEmbedCss">
+html.hfEmbed header.hfTop, html.hfEmbed #autoFlowStatus, html.hfEmbed #dpDrawerBtn, html.hfEmbed #hf2MenuBtn, html.hfEmbed #hf2FMenuBtn,
+html.hfEmbed .hf2-admin, html.hfEmbed [data-pdf-skip] { display: none !important; }
+</style>
+<body>
+<!-- HORFIN: barra superior"""
+rep("<body>\n<!-- HORFIN: barra superior", EMBED)
+# la web nueva no enlaza a la antigua (Rafa, 21-dic-2026: el bueno es v2; el antiguo se queda publicado, sin enlazar)
+rep('<a class="hfTop__btn hfTop__back" href="../" title="Versión anterior del dashboard (respaldo)">Versión anterior</a>\n', "")
+# fondo sin serie: se dice, no se pinta una ficha vacía; y el autoflow avisa al portal al terminar o al fallar
+rep("""    const parsed = await loadFundByIsinWithFallback(isin, "fund", null);
+    const STATE = window.STATE;""", """    const parsed = await loadFundByIsinWithFallback(isin, "fund", null);
+    if (!parsed || !Array.isArray(parsed.series) || parsed.series.length < 2){
+      const e = new Error("sin serie de precios para " + isin); e.sinSerie = true; throw e;   // encargo #1531
+    }
+    const STATE = window.STATE;""")
+rep("""      showStatus("✅ Completado" + (exportPdf ? " y PDF descargado" : ""));""", """      showStatus("✅ Completado" + (exportPdf ? " y PDF descargado" : ""));
+      if (window.hfEmbedAviso) window.hfEmbedAviso("listo", (window.STATE && window.STATE.sourceName) || "");""")
+rep("""      showStatus("❌ Error: " + (err.message || err));""", """      showStatus("❌ Error: " + (err.message || err));
+      if (window.hfEmbedAviso) window.hfEmbedAviso(
+        (err && err.sinSerie) || /no encuentra ISIN|no en datapack/i.test(String(err && err.message)) ? "sin-serie" : "error",
+        (err && err.message) || String(err));""")
 import json
 cfg = json.loads((here / "config.json").read_text(encoding="utf-8"))
 css = (here / "hf2.css").read_text(encoding="utf-8")

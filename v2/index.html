@@ -278,6 +278,42 @@ body.pdfExporting .repoLog { display:none !important; }
 body.hf-cliente .hfTop__back{display:none}
 </style>
 </head>
+<!-- FICHA INCRUSTADA (encargo #1531) -->
+<script id="hfEmbedArranque">
+(function(){
+  var p; try{ p = new URLSearchParams(location.search); }catch(_){ return; }
+  if (p.get("embed") !== "1") return;
+  window.HF_EMBED = true;
+  document.documentElement.classList.add("hfEmbed");
+  var isin = String((p.get("isins") || "").split(",")[0] || "").trim().toUpperCase();
+  var f0 = window.fetch;
+  window.fetch = function(u, o){
+    var m = String((o && o.method) || (u && u.method) || "GET").toUpperCase();
+    if (m !== "GET" && m !== "HEAD"){
+      try{ console.warn("[embed] solo lectura: " + m + " bloqueado"); }catch(_){}
+      return Promise.resolve(new Response("", {status: 403, statusText: "incrustado: solo lectura"}));
+    }
+    return f0.apply(this, arguments);
+  };
+  var ultimo = { estado: "cargando", msg: "" };
+  function alto(){ var b = document.body, d = document.documentElement; return Math.max(b ? b.scrollHeight : 0, d ? d.scrollHeight : 0); }
+  function enviar(){
+    try{ if (window.parent && window.parent !== window) window.parent.postMessage(
+      { tipo: "hf-ficha-fondo", isin: isin, estado: ultimo.estado, msg: ultimo.msg, alto: alto() }, "*"); }catch(_){}
+  }
+  window.hfEmbedAviso = function(estado, msg){ ultimo = { estado: estado, msg: String(msg || "") }; enviar(); };
+  var pend = false;
+  function programar(){ if (pend) return; pend = true; (window.requestAnimationFrame || setTimeout)(function(){ pend = false; enviar(); }); }
+  document.addEventListener("DOMContentLoaded", function(){
+    try{ new ResizeObserver(programar).observe(document.body); }catch(_){ setInterval(enviar, 1000); }
+    enviar();
+  });
+})();
+</script>
+<style id="hfEmbedCss">
+html.hfEmbed header.hfTop, html.hfEmbed #autoFlowStatus, html.hfEmbed #dpDrawerBtn, html.hfEmbed #hf2MenuBtn, html.hfEmbed #hf2FMenuBtn,
+html.hfEmbed .hf2-admin, html.hfEmbed [data-pdf-skip] { display: none !important; }
+</style>
 <body>
 <!-- HORFIN: barra superior (marca + navegacion + modo cliente) -->
 <header class="hfTop">
@@ -296,7 +332,6 @@ body.hf-cliente .hfTop__back{display:none}
 <span class="hfTop__status" id="hfLoad" role="status"></span>
 <button type="button" class="hfTop__btn" id="hfClienteBtn" aria-pressed="false" title="Oculta fuentes, calidad de datos, descargas y gestión del repositorio"><span class="hfSwitch" aria-hidden="true"></span>Modo cliente</button>
 <button type="button" class="hfTop__btn" id="dpDrawerBtn" title="Memoria de fondos (Datapack)"><b id="dpDrawerBadge">0</b> fondos</button>
-<a class="hfTop__btn hfTop__back" href="../" title="Versión anterior del dashboard (respaldo)">Versión anterior</a>
 <a class="hfTop__btn hfTop__back" href="https://tool.rafagdominguez96.workers.dev/">Herramientas</a>
 </div>
 </div>
@@ -16681,6 +16716,9 @@ body.pdfExporting .pdfPairCard .pill {
     await new Promise(r=>setTimeout(r, 400));
 
     const parsed = await loadFundByIsinWithFallback(isin, "fund", null);
+    if (!parsed || !Array.isArray(parsed.series) || parsed.series.length < 2){
+      const e = new Error("sin serie de precios para " + isin); e.sinSerie = true; throw e;   // encargo #1531
+    }
     const STATE = window.STATE;
     const fi = document.getElementById("file");
     if (fi) try{ fi.value = ""; }catch(_){}
@@ -16985,10 +17023,14 @@ body.pdfExporting .pdfPairCard .pill {
       }
 
       showStatus("✅ Completado" + (exportPdf ? " y PDF descargado" : ""));
+      if (window.hfEmbedAviso) window.hfEmbedAviso("listo", (window.STATE && window.STATE.sourceName) || "");
       setTimeout(hideStatus, 4000);
     } catch (err){
       console.error("[autoFlow] error", err);
       showStatus("❌ Error: " + (err.message || err));
+      if (window.hfEmbedAviso) window.hfEmbedAviso(
+        (err && err.sinSerie) || /no encuentra ISIN|no en datapack/i.test(String(err && err.message)) ? "sin-serie" : "error",
+        (err && err.message) || String(err));
       setTimeout(hideStatus, 8000);
     }
   }
@@ -18721,6 +18763,7 @@ body.hf-dark.hf2-legacy #screen1 > *:not(#hf2Fund), body.hf-dark.hf2-legacy #scr
   function initTheme(){
     var pref = null; try{ pref = localStorage.getItem("hf_theme"); }catch(_){ }
     var dark = pref ? pref === "dark" : !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    try{ var tq = new URLSearchParams(location.search).get("tema"); if (tq === "oscuro") dark = true; if (tq === "claro") dark = false; }catch(_){ }   // el portal manda su tema al incrustarla (#1531)
     var cb = $("hfClienteBtn");
     if (cb && !$("hf2Theme")){ var b = document.createElement("button"); b.type = "button"; b.id = "hf2Theme"; b.className = "hfTop__btn"; cb.parentNode.insertBefore(b, cb); b.addEventListener("click", function(){ setTheme(!DARK, true); tick(); }); }
     setTheme(dark, false);
