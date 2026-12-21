@@ -412,7 +412,7 @@
       '<button type="button" class="hf2icon txt" id="hf2IdxBtn" title="Mostrar el índice de referencia de cada fondo en el gráfico de evolución" aria-pressed="false">Índices</button>' +
       '<div class="hf2rel"><button type="button" class="hf2icon txt" id="hf2DatesBtn" title="Fechas a medida">Fechas</button><div class="hf2pop" id="hf2DatesPop" hidden style="right:0;top:38px"><div class="dates"><label>Desde<input type="date" id="hf2D0"></label><label>Hasta<input type="date" id="hf2D1"></label></div></div></div>' +
       '<div class="hf2rel"><button type="button" class="hf2icon" id="hf2MenuBtn" title="Más opciones" aria-label="Más opciones">⋯</button><div class="hf2pop" id="hf2Menu" hidden style="right:0;top:38px"></div></div></div></div>' +
-      '<div class="hf2hint" id="hf2Hint"></div><div id="hf2Body"></div>';
+      '<div class="hf2corte" id="hf2CmpCortes" hidden></div><div class="hf2hint" id="hf2Hint"></div><div id="hf2Body"></div>';
     s2.insertBefore(root, s2.firstChild);
     $("hf2IdxBtn").addEventListener("click", function(){ if (window.HF2I){ HF2I.cmpOn = !HF2I.cmpOn; HF2I.bump(); } });
     $("hf2DatesBtn").addEventListener("click", function(e){ e.stopPropagation(); $("hf2Menu").hidden = true; var p = $("hf2DatesPop"); p.hidden = !p.hidden; });
@@ -484,6 +484,7 @@
       chips.appendChild(c);
     });
     if (slots.length && firstEmpty() >= 0){ var ad = h("button", "hf2add ghost", "+ Añadir fondo"); ad.type = "button"; ad.addEventListener("click", addFund); chips.appendChild(ad); }
+    cortesNota($("hf2CmpCortes"), slots.filter(function(s){ return !s.hidden; }).map(function(s){ var src = HF.slotSource(s.slot); return [s.short, src && src.limpieza]; }));
 
     var body = $("hf2Body"), per = $("hf2Per"), hint = $("hf2Hint"), ib = $("hf2IdxBtn");
     if (!slots.length){
@@ -732,11 +733,19 @@
     return { short: np.short, sub: [np.sub, sub].filter(Boolean).join(" · ") };
   }
   function pickFund(){ if (window.HF2P) HF2P.open({ kind: "screen1" }); }
+  /* Corte del histórico y datos excluidos (encargo #1536): la línea que da la limpieza compartida (fixOutliers → limpieza.texto;
+     la del corte la escribe fund-analyzer, tools/cortes_serie.texto_corte) bajo el fondo, una por fondo; sin nada, oculta. */
+  function cortesNota(el, pares){
+    if (!el) return;
+    var ls = (pares || []).filter(function(p){ return p[1]; });
+    el.innerHTML = ls.map(function(p){ return "<div>" + (p[0] ? "<b>" + esc(p[0]) + ":</b> " : "") + esc(p[1]) + "</div>"; }).join("");
+    el.hidden = !ls.length;
+  }
   function mountFund(){
     var s1 = $("screen1"); if (!s1 || $("hf2Fund")) return;
     var root = h("div", "hf2", ""); root.id = "hf2Fund";
     root.innerHTML = '<div class="hf2bar"><div class="hf2chips" id="hf2FChips"></div><div class="hf2ctl">' + perMarkup("hf2F") +
-      '<div class="hf2rel"><button type="button" class="hf2icon" id="hf2FMenuBtn" title="Más opciones" aria-label="Más opciones">⋯</button><div class="hf2pop" id="hf2FMenu" hidden style="right:0;top:38px"></div></div></div></div><div id="hf2FBody"></div>';
+      '<div class="hf2rel"><button type="button" class="hf2icon" id="hf2FMenuBtn" title="Más opciones" aria-label="Más opciones">⋯</button><div class="hf2pop" id="hf2FMenu" hidden style="right:0;top:38px"></div></div></div></div><div class="hf2corte" id="hf2FCortes" hidden></div><div id="hf2FBody"></div>';
     s1.insertBefore(root, s1.firstChild);
     perBind("hf2F", F, function(){ F.sig = ""; renderFund(); });
     $("hf2FMenuBtn").addEventListener("click", function(e){
@@ -757,6 +766,7 @@
     var sig = (loaded ? series.length + "@" + tOf(series[series.length-1]) + nm.short + isin : "0") + "#" + perSig(F) + (F.dd || "") + (F.rm || "") + (F.rn || "") + DARK + "#" + I.ver + "#" + ($("hf2FBody") ? $("hf2FBody").clientWidth : 0);
     if (sig === F.sig) return; F.sig = sig;
     var chips = $("hf2FChips"), per = $("hf2FPer"), body = $("hf2FBody"); chips.innerHTML = "";
+    cortesNota($("hf2FCortes"), []);
     if (!loaded){
       per.style.display = "none"; $("hf2FDatesBtn").parentElement.style.display = "none"; $("hf2FMenuBtn").parentElement.style.display = "none";
       body.innerHTML = '<div class="hf2empty"><h2>Analiza un fondo</h2><button type="button" class="hf2add" id="hf2FEmptyAdd">Elegir fondo</button></div>';
@@ -764,6 +774,7 @@
     }
     per.style.display = ""; $("hf2FDatesBtn").parentElement.style.display = ""; $("hf2FMenuBtn").parentElement.style.display = "";
     var c = h("button", "hf2chip", '<i style="background:' + PAL[0] + '"></i><span>' + esc(nm.short) + "</span><b style='font-size:11px' aria-hidden='true'>▾</b>"); c.type = "button"; c.title = "Cambiar de fondo"; c.style.paddingRight = "8px"; c.addEventListener("click", pickFund); chips.appendChild(c);
+    var lz = st0.limpieza; cortesNota($("hf2FCortes"), [["", lz && lz.key === st0.sourceKey ? lz.texto : ""]]);
     var all = pts(series, -Infinity, Infinity), rg = perRender("hf2F", F, all[0][0], all[all.length-1][0], function(){ F.sig = ""; renderFund(); }), t0 = rg[0], tEnd = rg[1];
     var p = all.filter(function(x){ return x[0] >= t0 && x[0] <= tEnd; }); if (p.length < 2){ p = all; t0 = all[0][0]; tEnd = all[all.length-1][0]; }
     /* años del periodo: se incluye el cierre del año anterior si cae justo antes del inicio, para no perder el primer año completo */

@@ -1736,11 +1736,13 @@ function hfFilasTotal(rows, eventos){
       con muchos días malos, no con un salto, y no se toca.
    0) Cambio de política (encargo #1345): si el fondo trae `inicioPolitica` (meta.inicioPolitica, fecha del cambio de
       política de inversión que documenta la CNMV; la pone fund-analyzer, tools/cnmv_politica), lo anterior era OTRO
-      fondo y se quita ANTES de las reglas 1 y 2.
+      fondo y se quita ANTES de las reglas 1 y 2. La misma vía lleva el corte por VEHÍCULO ANTERIOR sin el mismo gestor
+      y estrategia (encargo #1536: Tikehau, Olea, B&H): `inicioPoliticaTexto` (meta.inicioPoliticaTexto, la línea que
+      escribe fund-analyzer, tools/cortes_serie.texto_corte) sustituye a la de la CNMV; sin ella, la de la CNMV.
    No cambies un umbral aquí: se cambia en fund-analyzer, se regenera el fichero de casos y se copian las tres. */
 const HF_LIMPIEZA = { salto_diario_max: 0.40, pico_salto_min: 0.15, pico_excursion_min: 0.20, pico_parte_brusca: 0.70,
                       pico_dias_max: 21, pico_paso_diario_dias: 5, pico_reversion_min: 0.90, pico_desvio_final: 0.50 };
-function hfLimpiarSerie(series, inicioPolitica){
+function hfLimpiarSerie(series, inicioPolitica, textoPolitica){
   const P = HF_LIMPIEZA, DIA = 86400000;
   let s0 = (series || []).slice().sort((a, b) => a.date - b.date);
   const dias = (a, b) => Math.round((b.date.getTime() - a.date.getTime()) / DIA);
@@ -1800,14 +1802,15 @@ function hfLimpiarSerie(series, inicioPolitica){
     }
     s = out;
   }
-  return { series: s, corte: corte === null ? null : fecha(s0[corte]), tramos, politica };
+  return { series: s, corte: corte === null ? null : fecha(s0[corte]), tramos, politica,
+           textoPolitica: politica && textoPolitica && String(textoPolitica).trim() ? String(textoPolitica).trim() : null };
 }
 // Una línea en llano de lo que se ha excluido (vacía si nada): la enseñan el chip del fondo y la carga de CSV.
 function hfLimpiezaTexto(r){
   if (!r || (!r.corte && !r.politica && !(r.tramos || []).length)) return "";
   const f = d => d.slice(8, 10) + "/" + d.slice(5, 7) + "/" + d.slice(0, 4);
-  const pol = r.politica ? "Cambio de política de inversión registrado en la CNMV el " + f(r.politica)
-    + ": lo anterior era otro fondo y no cuenta." : "";
+  const pol = !r.politica ? "" : (r.textoPolitica || ("Cambio de política de inversión registrado en la CNMV el "
+    + f(r.politica) + ": lo anterior era otro fondo y no cuenta."));
   if (!r.corte && !(r.tramos || []).length) return pol;
   const partes = [];
   if (r.corte) partes.push("se descarta lo anterior al " + f(r.corte) + " (salto de más del " + Math.round(HF_LIMPIEZA.salto_diario_max * 100) + " % en un día)");
@@ -1854,8 +1857,8 @@ function hfPintaKpisFA(){
   wrap.style.display = "";
 }
 
-function fixOutliers(series, inicioPolitica){
-  const r = hfLimpiarSerie(series, inicioPolitica);
+function fixOutliers(series, inicioPolitica, textoPolitica){
+  const r = hfLimpiarSerie(series, inicioPolitica, textoPolitica);
   const actions = [];
   if (r.politica) actions.push({ type: "politica", fecha: r.politica });
   if (r.corte) actions.push({ type: "corte", fecha: r.corte });
@@ -7867,7 +7870,7 @@ async function repoParsedForFund(fund, screenId, role){
   if (!built.series || built.series.length < 10) throw new Error("Serie demasiado corta para este fondo.");
 
   // outliers first
-  const fixed0 = fixOutliers(built.series, fund.inicioPolitica);
+  const fixed0 = fixOutliers(built.series, fund.inicioPolitica, fund.inicioPoliticaTexto);
   let seriesFixed = fixed0.series;
 
   // DQ only outside screen3 (same rule as parseInvestingFile)
@@ -8537,7 +8540,7 @@ async function repoAnalyzeDatapackToExcel(){
       let series = built.series || [];
       if (series.length >= 10){
         // outliers fix (same as dashboard)
-        const fixed = fixOutliers(series, fund.inicioPolitica);
+        const fixed = fixOutliers(series, fund.inicioPolitica, fund.inicioPoliticaTexto);
         series = fixed.series || series;
 
         // ensure end date <= maxDate
@@ -13794,6 +13797,7 @@ async function mstDoSearch(){
         classNorm: cNorm,
         isin,
         inicioPolitica: meta.inicioPolitica || null,   // corte por cambio de política (fund-analyzer, encargo #1345)
+        inicioPoliticaTexto: meta.inicioPoliticaTexto || null,   // su línea (CNMV o vehículo anterior, encargo #1536)
         kpisFA: meta.kpisFA || null,                   // KPIs del comparador calculados por fund-analyzer (encargo #1382)
         attrs: {
           categoria:     meta.categoria    || meta.category   || "",
