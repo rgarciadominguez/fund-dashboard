@@ -49,6 +49,12 @@ assert.match(dws.limpieza.texto, /anterior al 04\/01\/1999/); n++;
 const gbCaso = CASOS.casos.find(c => c.id === "GB_ES0168798041_cambio_politica");
 assert.match(F.fixOutliers(aSerie(gbCaso), gbCaso.inicio_politica).limpieza.texto, /^Cambio de política de inversión registrado en la CNMV el 15\/12\/2023/); n++;
 assert.ok(F.hfLimpiarSerie(aSerie(gbCaso)).tramos.length > 0 && F.hfLimpiarSerie(aSerie(gbCaso)).politica === null); n++;
+// Corte por vehículo anterior (encargo #1536): la línea de fund-analyzer sustituye a la de la CNMV; no cambia el corte.
+const tv = "Histórico desde el 15/12/2023: lo anterior era otro vehículo, sin el mismo gestor y estrategia, y no cuenta.";
+const fv = F.fixOutliers(aSerie(gbCaso), gbCaso.inicio_politica, tv);
+assert.ok(fv.limpieza.texto.startsWith(tv) && !fv.limpieza.texto.includes("CNMV"), fv.limpieza.texto); n++;
+assert.equal(fv.series.length, F.fixOutliers(aSerie(gbCaso), gbCaso.inicio_politica).series.length); n++;
+assert.equal(F.fixOutliers(aSerie(gbCaso), null, tv).limpieza.texto, F.fixOutliers(aSerie(gbCaso)).limpieza.texto); n++;
 // Entrada desordenada: se ordena antes (como la referencia).
 const des = aSerie(CASOS.casos[0]).reverse();
 assert.equal(F.hfLimpiarSerie(des).corte, CASOS.casos[0].esperado.corte); n++;
