@@ -1,0 +1,109 @@
+// Serie al día al pedirla (encargo #1537): node tests/serie-cola.test.mjs
+// v2/src/hf2-cola.js decide si se añade la cola de Morningstar a la serie guardada con la MISMA guarda que
+// fund-analyzer (tools/funddash_refresh.build_update) y la ficha del portal (HF_Seg_Precios::cola_valida).
+import fs from "node:fs";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+const C = require("../v2/src/hf2-cola.js");
+
+let n = 0;
+const ok = (c, m) => { assert.ok(c, m); n++; };
+const eq = (a, b, m) => { assert.deepEqual(a, b, m); n++; };
+
+// mismos parámetros que fund-analyzer
+eq(C.HF_COLA, { umbral_dias: 3, solape_dias: 45, tol_mediana: 0.003, tol_punto: 0.01, min_dentro: 0.80, max_salto: 0.25 }, "parámetros");
+
+const dias = (d0, n) => Array.from({ length: n }, (_, i) => new Date(Date.parse(d0 + "T00:00:00Z") + i * 86400000).toISOString().slice(0, 10));
+const D = dias("2026-11-01", 50);                       // 1-nov … 20-dic
+const guard = D.slice(0, 40).map((d, i) => ({ date: d, freq: "daily", value: 100 + i }));   // hasta 10-dic
+const price = D.slice(20).map((d, i) => [d, 120 + i]);  // 21-nov … 20-dic: solapa 20 días y trae 10 nuevos
+
+// 1) umbral
+ok(!C.hfColaVieja(guard, "2026-12-13"), "3 días: no se pide");
+ok(C.hfColaVieja(guard, "2026-12-14"), "4 días: se pide");
+ok(!C.hfColaVieja([], "2026-12-14"), "sin serie: nada que completar aquí");
+
+// 2) acumulación: se añade solo lo posterior, lo guardado intacto
+let r = C.hfColaDecidir(guard, price, []);
+eq(r.estado, "actualizar", "cola buena");
+eq(r.filas.map(f => f.date), D.slice(40), "solo las fechas nuevas");
+eq(r.filas[0], { date: "2026-12-11", freq: "daily", value: 140 }, "mismo formato que lo guardado");
+
+// 3) otra divisa (cociente 0,877) → no cuadra
+r = C.hfColaDecidir(guard, price.map(([d, v]) => [d, v * 0.877]), []);
+eq(r.estado, "no_cuadra", "otra divisa");
+ok(/cociente/.test(r.motivo), r.motivo);
+
+// 4) salto > 25 % en lo nuevo → no cuadra
+r = C.hfColaDecidir(guard, price.map(([d, v]) => [d, d > "2026-12-15" ? v * 1.5 : v]), []);
+eq(r.estado, "no_cuadra", "salto");
+ok(/salto/.test(r.motivo), r.motivo);
+
+// 5) sin solape / acaba antes / nada nuevo
+eq(C.hfColaDecidir(guard, [["2026-12-15", 150]], []).estado, "no_cuadra", "sin solape");
+eq(C.hfColaDecidir(guard, price.slice(0, 5), []).estado, "no_cuadra", "Morningstar acaba antes");
+eq(C.hfColaDecidir(guard, price.slice(0, 20), []).estado, "al_dia", "nada nuevo");
+
+// 6) clase de reparto: value = rentabilidad total (growth anclado en las fechas del VL), vl = VL puro
+const gRep = D.slice(0, 40).map((d, i) => ({ date: d, freq: "daily", value: 2 * (100 + i), vl: 100 + i }));
+const growth = D.slice(20).map((_, i) => [D[20 + i], 10 * (120 + i) * (D[20 + i] > "2026-12-15" ? 1.01 : 1)]);   // reparto del 1 % el 16-dic
+growth.push(["2026-12-21", 999]);                     // growth trae un día que el VL no tiene: no cuenta
+r = C.hfColaDecidir(gRep, price, growth);
+eq(r.estado, "actualizar", "reparto");
+eq(r.filas.length, 10, "solo las fechas del VL");
+eq(r.filas[0], { date: "2026-12-11", freq: "daily", value: 280, vl: 140 }, "sigue el factor guardado");
+eq(r.filas[9], { date: "2026-12-20", freq: "daily", value: Math.round(2 * 149 * 1.01 * 1e4) / 1e4, vl: 149 }, "con el salto del reparto");
+// sin growth: VL × factor guardado (como las métricas: mejor el VL que nada)
+eq(C.hfColaDecidir(gRep, price, []).filas[9].value, 298, "sin growth");
+
+// 7) hfColaAlDia: guarda, marca y Morningstar caído
+const fondo = () => ({ meta: { currency: "EUR", name: "X" }, rows: guard.slice() });
+const bajar = (p, g) => async (tipo) => (tipo === "price" ? p : g);
+let f = fondo(), marcas = [];
+const guardarMeta = async (i, k, v) => { marcas.push([i, k, v]); };
+let e = await C.hfColaAlDia("ES0000000001", f, { hoy: "2026-12-21", bajar: bajar(price, []), guardarMeta });
+eq([e.estado, e.hasta, f.rows.length], ["actualizada", "2026-12-20", 50], "se añade y se guarda");
+eq(f.rows.slice(0, 40), guard, "lo guardado intacto");
+eq(marcas, [], "sin marca");
+
+f = fondo();
+e = await C.hfColaAlDia("ES0000000001", f, { hoy: "2026-12-12", bajar: async () => { throw new Error("no debía pedirse"); } });
+eq(e.estado, "guardada", "al día: no se pide");
+
+f = fondo();
+e = await C.hfColaAlDia("ES0000000001", f, { hoy: "2026-12-21", bajar: async () => { throw new Error("tiempo de espera agotado"); }, guardarMeta });
+eq([e.estado, e.hasta, f.rows.length], ["guardada_sin_actualizar", "2026-12-10", 40], "Morningstar no contesta: lo guardado con su fecha");
+ok(/no contesta/.test(e.motivo), e.motivo);
+
+f = fondo(); marcas = [];
+e = await C.hfColaAlDia("ES0000000001", f, { hoy: "2026-12-21", bajar: bajar(price.map(([d, v]) => [d, v * 0.877]), []), guardarMeta });
+eq([e.estado, f.rows.length], ["no_cuadra", 40], "no cuadra: nada se añade");
+eq(marcas.length, 1, "queda marcado");
+eq([marcas[0][1], marcas[0][2].cuadra, marcas[0][2].fecha], ["serieEstado", false, "2026-12-21"], "la misma marca que fund-analyzer");
+
+f = fondo(); f.meta.serieEstado = { cuadra: false, motivo: "viejo" }; marcas = [];
+e = await C.hfColaAlDia("ES0000000001", f, { hoy: "2026-12-21", bajar: bajar(price, []), guardarMeta });
+eq([e.estado, marcas], ["actualizada", [["ES0000000001", "serieEstado", null]]], "vuelve a cuadrar: se quita la marca");
+
+// sin divisa en la ficha: se prueba EUR; si cuadra, se añade; si no, lo guardado SIN marcar (la divisa era supuesta)
+f = fondo(); delete f.meta.currency; let pedida = null;
+e = await C.hfColaAlDia("ES0000000001", f, { hoy: "2026-12-21", bajar: async (tipo, i, cur) => { pedida = cur; return tipo === "price" ? price : []; } });
+eq([e.estado, pedida], ["actualizada", "EUR"], "sin divisa: EUR y cuadra");
+f = fondo(); delete f.meta.currency; marcas = [];
+e = await C.hfColaAlDia("ES0000000001", f, { hoy: "2026-12-21", bajar: bajar(price.map(([d, v]) => [d, v * 0.877]), []), guardarMeta });
+eq([e.estado, f.rows.length, marcas], ["guardada_sin_actualizar", 40, []], "sin divisa y en EUR no cuadra: sin marca");
+
+// divisa de la ficha como la guarda el dashboard (mismos casos que funddash_refresh.norm_ccy)
+eq(["Euro", "EuroHedge", "EUR", "USD Hedged", "usd", "", "n.a."].map(c => C.divisaIso({ currency: c })),
+   ["EUR", "EUR", "EUR", "USD", "USD", null, null], "etiquetas de divisa");
+
+// 8) el v2 construido lleva la cola enganchada a la apertura de un fondo y ya no promete el refresco nocturno
+const H = fs.readFileSync(new URL("../v2/index.html", import.meta.url), "utf8");
+ok(H.includes("window.hfColaAlDia(isin, f, {guardarMeta"), "enganchada en fdEnsureSeries");
+ok(H.includes("root.hfColaAlDia = hfColaAlDia"), "hf2-cola.js dentro del v2");
+ok(H.includes('bar.dataset.serie = "1"'), "el aviso va a la franja de avisos (visible incrustado)");
+ok(/html\.hfEmbed header\.hfTop/.test(H) && !/html\.hfEmbed[^{]*#fdDataMsg/.test(H), "la franja de avisos no se oculta incrustado");
+ok(!/cada noche/.test(H.slice(H.indexOf("function fdEnsureSeries"))) , "sin «cada noche» en la carga");
+
+console.log("serie-cola: " + n + " comprobaciones OK");

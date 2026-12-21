@@ -154,7 +154,36 @@ css = (here / "hf2.css").read_text(encoding="utf-8")
 rep("        hiddenIsins: (window.HF && HF.hiddenIsins) ? HF.hiddenIsins() : []\n", "        hiddenIsins: (window.HF && HF.hiddenIsins) ? HF.hiddenIsins() : [],\n        hf2Idx: window.HF2I ? HF2I.exportState() : null\n")
 rep("        benchBandX:    Number(($('btBenchBandX')||{}).value || BTref.benchBandX || 5)\n", "        benchBandX:    Number(($('btBenchBandX')||{}).value || BTref.benchBandX || 5),\n        hf2Idx: window.HF2I ? HF2I.exportState() : null\n")
 rep("    const settings = data.settings || {};\n\n    if (!window.DATAPACK || !window.DATAPACK.loaded){", "    const settings = data.settings || {};\n    try{ if (window.HF2I && settings.hf2Idx) HF2I.importState(settings.hf2Idx); }catch(_){ }\n\n    if (!window.DATAPACK || !window.DATAPACK.loaded){", 2)
-js = "\n".join((here / f).read_text(encoding="utf-8") for f in ("hf2.js", "hf2-pick.js", "hf2-idx.js", "hf2-bt.js"))
+# SERIE AL DÍA AL PEDIRLA (encargo #1537): sin refresco diario del catálogo; al abrir un fondo con el último dato de
+# hace más de 3 días se pide a Morningstar solo lo nuevo (hf2-cola.js, la misma guarda que fund-analyzer y la ficha)
+# y lo que pasa se guarda en la base. Si Morningstar no contesta, lo guardado con su fecha; si no cuadra, marcado.
+rep("""      const f = store[isin] || (store[isin] = {meta: {}, rows: [], updatedAt: Date.now()});
+      f.rows = rows; f.updatedAt = Date.now();
+      fdSigMap().set(isin, fdSig(isin));
+      dpSyncToDatapack();
+""", """      const f = store[isin] || (store[isin] = {meta: {}, rows: [], updatedAt: Date.now()});
+      f.rows = rows; f.updatedAt = Date.now();
+      fdSigMap().set(isin, fdSig(isin));
+      if (window.hfColaAlDia){
+        let est;
+        try{ est = await window.hfColaAlDia(isin, f, {guardarMeta: (i, k, v) => window.__fdSaveMeta(i, k, v)}); }
+        catch(e){ est = {estado: "guardada_sin_actualizar", hasta: String(rows[rows.length - 1].date).slice(0, 10), motivo: (e && e.message) || "error"}; }
+        (window.__hfSerieEstado = window.__hfSerieEstado || {})[isin] = est;
+        if (est.estado === "actualizada"){ f.updatedAt = Date.now(); try{ await fdSaveDirty(); }catch(_){ } }
+        // aviso en la franja de avisos (visible también incrustado en la ficha del portal, donde la barra de arriba no sale)
+        const aviso = est.estado === "guardada_sin_actualizar" ? nombre + ": serie guardada hasta el " + fdFmt(est.hasta) + " (" + est.motivo + ")."
+          : est.estado === "no_cuadra" ? nombre + ": lo nuevo de Morningstar no cuadra con lo guardado; se enseña hasta el " + fdFmt(est.hasta) + " (" + est.motivo + ")." : "";
+        const bar = $("fdDataMsg");
+        if (bar && aviso){ bar.textContent = aviso; bar.dataset.serie = "1"; bar.style.background = "#FFF4DB"; bar.style.color = "#6B4A00"; bar.style.display = "flex"; }
+        else if (bar && bar.dataset.serie){ delete bar.dataset.serie; bar.style.background = bar.style.color = ""; bar.style.display = "none"; }
+      }
+      dpSyncToDatapack();
+""")
+rep('dpSetStatus("ok","Ya está en el repositorio: "+isin+". Se actualiza solo cada noche.");',
+    'dpSetStatus("ok","Ya está en el repositorio: "+isin+". Lo nuevo se pide a Morningstar al abrirlo.");')
+rep('n+" fondos. Las series se actualizan solas cada noche en el servidor."',
+    'n+" fondos. Lo nuevo de cada serie se pide a Morningstar al abrir el fondo."')
+js = "\n".join((here / f).read_text(encoding="utf-8") for f in ("hf2.js", "hf2-pick.js", "hf2-idx.js", "hf2-bt.js", "hf2-cola.js"))
 js = js.replace("__CAT_URL__", cfg["catalog_url"]).replace("__CAT_KEY__", cfg["catalog_anon_key"])
 rep("</body>", "<style id=\"hf2-css\">\n" + css + "\n</style>\n<script id=\"hf2-layer\">\n" + js + "\n</script>\n</body>")
 out = pathlib.Path(sys.argv[1]); out.write_text(s, encoding="utf-8"); print("ok", len(s))

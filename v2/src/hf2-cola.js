@@ -1,0 +1,147 @@
+/* ═════════════ Serie al día AL PEDIRLA (encargo #1537) ═════════════
+ * La serie de cada fondo vive en la base (tabla funds de Supabase): histórico cerrado hasta el último 31-dic y el año
+ * en curso. Ya no hay refresco diario de todo el catálogo: al abrir un fondo cuyo último dato tiene más de
+ * UMBRAL_DIAS días, se pide a Morningstar SOLO lo nuevo (desde unos días antes del último dato, para el solape),
+ * se valida con la MISMA guarda que fund-analyzer (tools/funddash_refresh.build_update y tools/series_base) y la
+ * ficha del portal (HF_Seg_Precios::cola_valida) y, si pasa, se añade a lo guardado y se guarda en la base.
+ * Si Morningstar no contesta, se enseña lo guardado diciendo de qué fecha es; si la cola no cuadra, no se añade
+ * nada y el fondo queda marcado (meta.serieEstado = {cuadra:false, motivo, fecha}, la misma marca de fund-analyzer).
+ *
+ * Rentabilidad total: `value` = la cola de timeseries_growth (repartos reinvertidos) en las FECHAS del valor
+ * liquidativo (growth trae findes y festivos repetidos) y anclada al valor guardado en la primera fecha común
+ * (como HF_Seg_Precios::cola_anclada). Si las filas guardadas llevan el VL puro en `vl` (clase de reparto,
+ * encargo #1327), las nuevas también. Lo guardado no se toca nunca: solo se añaden fechas posteriores.
+ */
+(function (root) {
+  "use strict";
+  // Mismos valores que tools/funddash_refresh.py (SOLAPE_DIAS, TOL_*, MAX_SALTO) y tools/series_base.UMBRAL_DIAS.
+  var HF_COLA = { umbral_dias: 3, solape_dias: 45, tol_mediana: 0.003, tol_punto: 0.01, min_dentro: 0.80, max_salto: 0.25 };
+  var CLAVE_ESTADO = "serieEstado";
+
+  function fecha(r) { return String((r && r.date) || "").slice(0, 10); }
+  function num(v) { var x = Number(v); return isFinite(x) && x > 0 ? x : null; }
+  function valor(r) { return num(r && (r.value != null ? r.value : r.nav)); }
+  function vlPuro(r) { return r && r.vl != null ? num(r.vl) : valor(r); }
+  function dias(a, b) { return Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86400000); }
+  function restarDias(d, n) { return new Date(Date.parse(d + "T00:00:00Z") - n * 86400000).toISOString().slice(0, 10); }
+
+  /** ¿Hay que pedir la cola? Último dato con más de umbral_dias días. Pura. */
+  function hfColaVieja(rows, hoy) {
+    if (!rows || !rows.length) return false;
+    var u = fecha(rows[rows.length - 1]);
+    return !!u && dias(u, hoy) > HF_COLA.umbral_dias;
+  }
+
+  /**
+   * Decide qué hacer con la cola. Pura.
+   * rows = filas guardadas {date, value[, vl][, freq]} ascendentes; price/growth = [[fecha ISO, valor]] ascendentes
+   * (growth puede venir vacío: entonces la rentabilidad total = el VL, como en las métricas).
+   * → {estado: 'actualizar'|'al_dia'|'no_cuadra', filas: [filas nuevas], motivo}.
+   */
+  function hfColaDecidir(rows, price, growth) {
+    if (!price || !price.length) return { estado: "no_cuadra", filas: [], motivo: "Morningstar no devolvió datos del tramo reciente" };
+    var guard = {}, ult = "";
+    rows.slice(-600).forEach(function (r) { var d = fecha(r); if (d) guard[d] = r; });
+    rows.forEach(function (r) { var d = fecha(r); if (d > ult) ult = d; });
+    if (price[price.length - 1][0] < ult) return { estado: "no_cuadra", filas: [], motivo: "Morningstar acaba (" + price[price.length - 1][0] + ") antes que lo guardado (" + ult + ")" };
+    // 1) el VL de la cola es la MISMA serie que la guardada (mismo cociente que funddash_refresh.check_overlap)
+    var cs = [];
+    price.forEach(function (p) { var g = guard[p[0]]; var o = g && vlPuro(g); if (o && num(p[1])) cs.push(p[1] / o); });
+    if (!cs.length) return { estado: "no_cuadra", filas: [], motivo: "sin solape con la serie guardada" };
+    var s = cs.slice().sort(function (a, b) { return a - b; });
+    var med = s[Math.floor(s.length / 2)];
+    var dentro = cs.filter(function (c) { return Math.abs(c - 1) <= HF_COLA.tol_punto; }).length / cs.length;
+    if (Math.abs(med - 1) > HF_COLA.tol_mediana) return { estado: "no_cuadra", filas: [], motivo: "cociente nuevo/antiguo " + med.toFixed(4) + " en " + cs.length + " fechas comunes (otra divisa u otro security)" };
+    if (dentro < HF_COLA.min_dentro) return { estado: "no_cuadra", filas: [], motivo: "solo el " + Math.round(dentro * 100) + " % de " + cs.length + " fechas comunes coincide (serie distinta)" };
+    var nuevos = price.filter(function (p) { return p[0] > ult && num(p[1]); });
+    if (!nuevos.length) return { estado: "al_dia", filas: [], motivo: "sin datos posteriores a " + ult };
+    // 2) sin saltos de más del 25 % en el VL (split u otro security)
+    var ultima = guard[ult], prev = vlPuro(ultima);
+    for (var i = 0; i < nuevos.length; i++) {
+      if (prev && Math.abs(nuevos[i][1] / prev - 1) > HF_COLA.max_salto) return { estado: "no_cuadra", filas: [], motivo: "salto del " + Math.round(Math.abs(nuevos[i][1] / prev - 1) * 100) + " % el " + nuevos[i][0] + " (posible split u otro security)" };
+      prev = nuevos[i][1];
+    }
+    // 3) rentabilidad total: growth en las fechas del VL, anclada al valor guardado del último dato
+    var gm = {}; (growth || []).forEach(function (g) { if (num(g[1])) gm[g[0]] = g[1]; });
+    var v0 = valor(ultima), g0 = gm[ult], conGrowth = !!g0 && nuevos.every(function (p) { return gm[p[0]]; });
+    var k0 = vlPuro(ultima) ? v0 / vlPuro(ultima) : 1;                       // sin growth: VL × factor guardado
+    var conVl = rows.slice(-50).some(function (r) { return r && r.vl != null; });
+    var conFreq = rows.slice(-50).some(function (r) { return r && "freq" in r; });
+    var clave = rows.slice(-50).some(function (r) { return r && "value" in r; }) || !rows.some(function (r) { return r && "nav" in r; }) ? "value" : "nav";
+    var filas = nuevos.map(function (p) {
+      var t = conGrowth ? v0 * gm[p[0]] / g0 : p[1] * k0;
+      var f = { date: p[0] };
+      if (conFreq) f.freq = "daily";
+      f[clave] = Math.round(t * 1e4) / 1e4;
+      var vl = Math.round(p[1] * 1e4) / 1e4;
+      if (conVl && f[clave] !== vl) f.vl = vl;
+      return f;
+    });
+    return { estado: "actualizar", filas: filas, motivo: "+" + filas.length + " puntos (" + filas[0].date + " → " + filas[filas.length - 1].date + ")" };
+  }
+
+  // Etiqueta de divisa de la ficha → ISO (como funddash_refresh.norm_ccy): 'Euro'/'EuroHedge' → EUR; 'USD Hedged' → USD.
+  var ISO = ["EUR", "USD", "GBP", "CHF", "JPY", "SEK", "NOK", "DKK", "AUD", "CAD", "SGD", "HKD", "CNY", "PLN"];
+  function divisaIso(m) {
+    var c = String((m && m.currency) || "").trim().toUpperCase();
+    if (!c) return null;
+    if (c.indexOf("EURO") === 0 || c === "EUR") return "EUR";
+    var t = c.match(/[A-Z]{3}/g) || [];
+    for (var i = 0; i < t.length; i++) if (ISO.indexOf(t[i]) >= 0) return t[i];
+    return null;
+  }
+
+  async function bajar(tipo, isin, cur, desde, hoy) {
+    var u = "https://lt.morningstar.com/api/rest.svc/timeseries_" + tipo + "/klr5zyak8x?" + new URLSearchParams({
+      id: isin, idtype: "Isin", frequency: "daily", startDate: desde, endDate: hoy, outputType: "compactJSON", currencyId: cur });
+    var c = new AbortController(), t = setTimeout(function () { c.abort(); }, 15000);
+    try {
+      var r = await fetch(u, { signal: c.signal });
+      if (!r.ok) throw new Error("Morningstar respondió " + r.status);
+      var raw = await r.json(), out = {};
+      (Array.isArray(raw) ? raw : []).forEach(function (x) {
+        if (!Array.isArray(x) || !num(x[1])) return;
+        out[new Date(Number(x[0])).toISOString().slice(0, 10)] = Number(x[1]);
+      });
+      return Object.keys(out).sort().map(function (d) { return [d, out[d]]; });
+    } finally { clearTimeout(t); }
+  }
+
+  /**
+   * Pone al día la serie ya cargada de un fondo (f = {meta, rows}). Añade a f.rows lo que pasa la guarda.
+   * opts.guardarMeta(isin, clave, valor) escribe la marca en la ficha de la base. → {estado, hasta, motivo}
+   * con estado guardada | actualizada | guardada_sin_actualizar | no_cuadra (los mismos que series_base.serie).
+   */
+  async function hfColaAlDia(isin, f, opts) {
+    opts = opts || {};
+    var hoy = opts.hoy || new Date().toISOString().slice(0, 10);
+    var rows = (f && f.rows) || [], meta = (f && f.meta) || {};
+    var hasta = rows.length ? fecha(rows[rows.length - 1]) : null;
+    var marca = meta[CLAVE_ESTADO] || {};
+    var res = { estado: "guardada", hasta: hasta, motivo: marca.cuadra === false ? (marca.motivo || "") : "" };
+    if (!hfColaVieja(rows, hoy)) return res;
+    // divisa: la de la ficha; sin ella, EUR (como funddash_refresh.candidate_currencies) y la guarda dice si cuadra
+    var cur = divisaIso(meta), supuesta = !cur;
+    if (supuesta) cur = "EUR";
+    var bajarFn = opts.bajar || bajar, desde = restarDias(hasta, HF_COLA.solape_dias), price, growth = [];
+    try { price = await bajarFn("price", isin, cur, desde, hoy); }
+    catch (e) { return { estado: "guardada_sin_actualizar", hasta: hasta, motivo: "Morningstar no contesta (" + ((e && e.message) || "sin conexión") + ")" }; }
+    try { growth = await bajarFn("growth", isin, cur, desde, hoy); }
+    catch (e) { return { estado: "guardada_sin_actualizar", hasta: hasta, motivo: "Morningstar no contesta la serie con repartos (" + ((e && e.message) || "sin conexión") + ")" }; }
+    var d = hfColaDecidir(rows, price, growth);
+    if (d.estado === "no_cuadra" && supuesta)                  // la divisa era una suposición: no se marca el fondo
+      return { estado: "guardada_sin_actualizar", hasta: hasta, motivo: "la ficha no dice la divisa y en EUR no cuadra (" + d.motivo + ")" };
+    if (d.estado === "no_cuadra") {
+      if (opts.guardarMeta) await opts.guardarMeta(isin, CLAVE_ESTADO, { cuadra: false, motivo: d.motivo.slice(0, 300), fecha: hoy });
+      return { estado: "no_cuadra", hasta: hasta, motivo: d.motivo };
+    }
+    if (marca.cuadra === false && opts.guardarMeta) await opts.guardarMeta(isin, CLAVE_ESTADO, null);   // vuelve a cuadrar
+    if (d.estado === "al_dia") return { estado: "guardada", hasta: hasta, motivo: "Morningstar no tiene nada más nuevo" };
+    f.rows = rows.concat(d.filas);
+    return { estado: "actualizada", hasta: fecha(f.rows[f.rows.length - 1]), motivo: d.motivo };
+  }
+
+  var api = { HF_COLA: HF_COLA, divisaIso: divisaIso, hfColaVieja: hfColaVieja, hfColaDecidir: hfColaDecidir, hfColaAlDia: hfColaAlDia };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else { root.hfColaAlDia = hfColaAlDia; root.__hfCola = api; }
+})(typeof window !== "undefined" ? window : this);
