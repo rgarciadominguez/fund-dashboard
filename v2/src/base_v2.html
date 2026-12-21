@@ -1610,35 +1610,109 @@ function isMonthComplete(d){
   return d.getUTCDate() >= (last-3);
 }
 
-/* ---------- conservative outlier fix ---------- */
-function fixOutliers(series){
-  const actions=[];
-  if (series.length<3) return {series, actions};
-  let s=series.map(p=>({...p}));
-  const splitFactors=[2,3,4,5,10];
-  for (let i=1;i<s.length;i++){
-    const prev=s[i-1], cur=s[i];
-    const dt=Math.max(0.0001, daysBetween(prev.date, cur.date));
-    if (dt>5) continue;
-    const ratio=cur.nav/prev.nav;
-    const ret=ratio-1;
-    if (!Number.isFinite(ratio) || ratio<=0) continue;
-    if (Math.abs(ret) > 0.35){
-      let matched=null;
-      for (const f of splitFactors){
-        if (Math.abs(ratio - f)/f < 0.02) matched = ratio;
-        if (Math.abs(ratio - (1/f))/(1/f) < 0.02) matched = ratio;
-      }
-      if (matched){
-        for (let j=0;j<i;j++) s[j].nav = s[j].nav * matched;
-        actions.push({type:"split_adjust", date:cur.date, factor:matched});
-      } else {
-        actions.push({type:"drop_point", date:cur.date, ret});
-        s.splice(i,1); i--;
-      }
-    }
+/* ---------- limpieza de series COMPARTIDA (encargo #1324) ----------
+   La MISMA regla que fund-analyzer (tools/morningstar_daily.py: limpiar_serie, la implementación de referencia) y
+   que la ficha «Ver» del portal (HF_Seg_Ficha_Fondo::limpiar). Las tres pasan los mismos casos:
+   tests/limpieza_series_casos.json (copia tal cual del de fund-analyzer; node tests/limpieza-series.test.mjs).
+   1) Ruptura: un paso entre dos puntos seguidos de más del 40 % es un error de dato (redenominación tipo
+      marco→euro, tramo erróneo): se conserva solo lo posterior a la ÚLTIMA ruptura.
+   2) Pico que revierte: salto DIARIO ≥ 15 % que hace ≥ 70 % de una excursión ≥ 20 % y que en ≤ 21 días naturales
+      deshace ≥ 90 % y vuelve al nivel de partida: esos puntos se excluyen. Un desplome real (marzo-2020) se hace
+      con muchos días malos, no con un salto, y no se toca.
+   0) Cambio de política (encargo #1345): si el fondo trae `inicioPolitica` (meta.inicioPolitica, fecha del cambio de
+      política de inversión que documenta la CNMV; la pone fund-analyzer, tools/cnmv_politica), lo anterior era OTRO
+      fondo y se quita ANTES de las reglas 1 y 2. La misma vía lleva el corte por VEHÍCULO ANTERIOR sin el mismo gestor
+      y estrategia (encargo #1536: Tikehau, Olea, B&H): `inicioPoliticaTexto` (meta.inicioPoliticaTexto, la línea que
+      escribe fund-analyzer, tools/cortes_serie.texto_corte) sustituye a la de la CNMV; sin ella, la de la CNMV.
+   No cambies un umbral aquí: se cambia en fund-analyzer, se regenera el fichero de casos y se copian las tres. */
+const HF_LIMPIEZA = { salto_diario_max: 0.40, pico_salto_min: 0.15, pico_excursion_min: 0.20, pico_parte_brusca: 0.70,
+                      pico_dias_max: 21, pico_paso_diario_dias: 5, pico_reversion_min: 0.90, pico_desvio_final: 0.50 };
+function hfLimpiarSerie(series, inicioPolitica, textoPolitica){
+  const P = HF_LIMPIEZA, DIA = 86400000;
+  let s0 = (series || []).slice().sort((a, b) => a.date - b.date);
+  const dias = (a, b) => Math.round((b.date.getTime() - a.date.getTime()) / DIA);
+  const fecha = p => p.date.toISOString().slice(0, 10);
+  // 0) cambio de política: solo cuenta si había algo antes de la fecha
+  let politica = null;
+  if (inicioPolitica && s0.length && fecha(s0[0]) < inicioPolitica){
+    s0 = s0.filter(p => fecha(p) >= inicioPolitica);
+    politica = inicioPolitica;
   }
-  return {series:s, actions};
+  // 1) rupturas
+  let corte = null;
+  for (let i = 1; i < s0.length; i++){
+    const v0 = s0[i-1].nav, v1 = s0[i].nav;
+    if (v0 && Math.abs(v1 / v0 - 1) > P.salto_diario_max) corte = i;
+  }
+  let s = corte === null ? s0 : s0.slice(corte);
+  // 2) picos que revierten
+  const tramos = [];
+  if (!s.some(p => !(p.nav > 0))){
+    const esDiario = j => dias(s[j-1], s[j]) <= P.pico_paso_diario_dias;
+    const picoDesde = a => {
+      const la = Math.log(s[a].nav), sentido = s[a+1].nav > s[a].nav ? 1 : -1;
+      let ext = null, brusco = 0;
+      for (let j = a + 1; j < s.length; j++){
+        if (dias(s[a], s[j]) > P.pico_dias_max) break;
+        const lj = Math.log(s[j].nav);
+        if (ext !== null){
+          const exc = ext - la;
+          if (Math.abs(Math.exp(exc) - 1) >= P.pico_excursion_min && brusco >= P.pico_parte_brusca * Math.abs(exc)
+              && (lj - ext) * -sentido >= P.pico_reversion_min * Math.abs(exc)
+              && Math.abs(lj - la) <= P.pico_desvio_final * Math.abs(exc)) return j;
+        }
+        const paso = lj - Math.log(s[j-1].nav);
+        const esBrusco = esDiario(j) && (sentido > 0 ? paso >= Math.log(1 + P.pico_salto_min) : paso <= Math.log(1 - P.pico_salto_min));
+        const previo = ext === null ? la : ext;
+        if (esBrusco) brusco += Math.min(Math.abs(paso), Math.max(0, (lj - previo) * sentido));
+        if ((lj - previo) * sentido > 0) ext = lj;
+      }
+      return null;
+    };
+    const out = [];
+    let a = 0;
+    while (a < s.length){
+      out.push(s[a]);
+      if (a + 1 < s.length && esDiario(a + 1) && Math.abs(s[a+1].nav / s[a].nav - 1) >= P.pico_salto_min){
+        const b = picoDesde(a);
+        if (b !== null){
+          const dentro = s.slice(a + 1, b), sentido = s[a+1].nav > s[a].nav ? 1 : -1;
+          const vals = dentro.map(p => p.nav), extremo = sentido > 0 ? Math.max(...vals) : Math.min(...vals);
+          tramos.push({ desde: fecha(dentro[0]), hasta: fecha(dentro[dentro.length-1]), partida: s[a].nav, extremo,
+                        extremo_pct: Math.round((extremo / s[a].nav - 1) * 10000) / 100, vuelta: s[b].nav, puntos: dentro.length });
+          a = b; continue;
+        }
+      }
+      a++;
+    }
+    s = out;
+  }
+  return { series: s, corte: corte === null ? null : fecha(s0[corte]), tramos, politica,
+           textoPolitica: politica && textoPolitica && String(textoPolitica).trim() ? String(textoPolitica).trim() : null };
+}
+// Una línea en llano de lo que se ha excluido (vacía si nada): la enseñan el chip del fondo y la carga de CSV.
+function hfLimpiezaTexto(r){
+  if (!r || (!r.corte && !r.politica && !(r.tramos || []).length)) return "";
+  const f = d => d.slice(8, 10) + "/" + d.slice(5, 7) + "/" + d.slice(0, 4);
+  const pol = !r.politica ? "" : (r.textoPolitica || ("Cambio de política de inversión registrado en la CNMV el "
+    + f(r.politica) + ": lo anterior era otro fondo y no cuenta."));
+  if (!r.corte && !(r.tramos || []).length) return pol;
+  const partes = [];
+  if (r.corte) partes.push("se descarta lo anterior al " + f(r.corte) + " (salto de más del " + Math.round(HF_LIMPIEZA.salto_diario_max * 100) + " % en un día)");
+  (r.tramos || []).forEach(t => partes.push("se excluye del " + f(t.desde) + " al " + f(t.hasta) + " (pico de "
+    + String(t.extremo_pct).replace(".", ",") + " % que se deshace)"));
+  return (pol ? pol + " " : "") + "Dato dudoso en la serie: " + partes.join(" · ") + ".";
+}
+
+/* ---------- filtro de errores de dato (Outliers ON): la limpieza compartida de arriba (la MISMA que index_fixed.html,
+   encargo #1536: tests/limpieza-series.test.mjs comprueba que las dos copias son idénticas) ---------- */
+function fixOutliers(series, inicioPolitica, textoPolitica){
+  const r = hfLimpiarSerie(series, inicioPolitica, textoPolitica);
+  const actions = [];
+  if (r.politica) actions.push({ type: "politica", fecha: r.politica });
+  if (r.corte) actions.push({ type: "corte", fecha: r.corte });
+  r.tramos.forEach(t => actions.push(Object.assign({ type: "pico" }, t)));
+  return { series: r.series.map(p => ({ ...p })), actions, limpieza: { corte: r.corte, tramos: r.tramos, politica: r.politica, texto: hfLimpiezaTexto(r) } };
 }
 
 /* ---------- detect daily segment ---------- */
@@ -2846,15 +2920,14 @@ async function onRun(){
 
   renderQuality();
 
-  const drops = actions.filter(a=>a.type==="drop_point").length;
-  const splits = actions.filter(a=>a.type==="split_adjust").length;
+  const limpiezaTxt = hfLimpiezaTexto({ corte: (actions.find(a=>a.type==="corte")||{}).fecha || null, tramos: actions.filter(a=>a.type==="pico") });
 
   const srcTag = (kind==="xlsx") ? "XLSX" : (delim === "\t" ? "TAB" : delim);
 
   setMsg("ok", [
     `Origen: <b>${srcTag}</b> · Filas válidas: <b>${s.length}</b> · inválidas ignoradas: <b>${invalid}</b>.`,
     `Tramo diario detectado desde: <b>${fmtDate(s[dailyIdx].date)}</b> (obs: <b>${STATE.dailySeries.length}</b>).`,
-    `Outliers: descartados <b>${drops}</b>, ajustes split <b>${splits}</b>.`
+    `Outliers: ${limpiezaTxt ? escapeHTML(limpiezaTxt) : "ningún dato dudoso"}.`
   ].join("<br/>"));
 
   document.getElementById("status").textContent = "Datos cargados";
@@ -7527,7 +7600,7 @@ async function repoParsedForFund(fund, screenId, role){
   if (!built.series || built.series.length < 10) throw new Error("Serie demasiado corta para este fondo.");
 
   // outliers first
-  const fixed0 = fixOutliers(built.series);
+  const fixed0 = fixOutliers(built.series, fund.inicioPolitica, fund.inicioPoliticaTexto);
   let seriesFixed = fixed0.series;
 
   // DQ only outside screen3 (same rule as parseInvestingFile)
@@ -7548,7 +7621,8 @@ async function repoParsedForFund(fund, screenId, role){
     series: seriesDQ,
     dailyIdx, dailySeries, monthlySeries, freqSegs,
     invalid: built.invalid,
-    output: outType
+    output: outType,
+    limpieza: (fixed0.limpieza && fixed0.limpieza.texto) || ""   // la línea que enseña la v2 bajo el fondo (encargo #1536)
   };
   if (screenId === "screen3") out.seriesRaw = built.series;
 
@@ -7999,6 +8073,7 @@ async function repoPickerSelect(fund){
       // Set sourceMeta so broker check and Excel export work correctly
       STATE.sourceName = parsed.name || fund.name || "";
       STATE.sourceKey  = `repo|${fund.isin}`;
+      STATE.limpieza = { key: STATE.sourceKey, texto: parsed.limpieza || "" };   // encargo #1536
       STATE.sourceMeta = {
         provider: "Datapack",
         name:     fund.name || parsed.name || "",
@@ -8190,7 +8265,7 @@ async function repoAnalyzeDatapackToExcel(){
       let series = built.series || [];
       if (series.length >= 10){
         // outliers fix (same as dashboard)
-        const fixed = fixOutliers(series);
+        const fixed = fixOutliers(series, fund.inicioPolitica, fund.inicioPoliticaTexto);
         series = fixed.series || series;
 
         // ensure end date <= maxDate
@@ -13418,6 +13493,8 @@ async function mstDoSearch(){
         classText: classText || "—",
         classNorm: cNorm,
         isin,
+        inicioPolitica: meta.inicioPolitica || null,   // corte del histórico (fund-analyzer: CNMV #1345 o vehículo anterior #1536)
+        inicioPoliticaTexto: meta.inicioPoliticaTexto || null,   // su línea en llano (encargo #1536)
         attrs: {
           categoria:     meta.categoria    || meta.category   || "",
           tipoactivo:    meta.tipoActivo   || meta.assetType  || "",
@@ -16644,6 +16721,7 @@ body.pdfExporting .pdfPairCard .pill {
     STATE.freqSegs = parsed.freqSegs;
     STATE.sourceName = (parsed.meta && parsed.meta.name) || parsed.name || isin;
     STATE.sourceKey = ((parsed.meta && parsed.meta.provider) === "Morningstar" ? "mstlegacy|" : "repo|") + isin;
+    STATE.limpieza = { key: STATE.sourceKey, texto: parsed.limpieza || "" };   // encargo #1536
     STATE.sourceMeta = {
       provider: (parsed.meta && parsed.meta.provider) || "Datapack",
       name: (parsed.meta && parsed.meta.name) || parsed.name || "",

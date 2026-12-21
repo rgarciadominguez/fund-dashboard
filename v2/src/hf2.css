@@ -319,3 +319,7 @@ body.hf-dark.hf2-legacy #screen1 > *:not(#hf2Fund), body.hf-dark.hf2-legacy #scr
 .hf2heat td.bar{ text-align:right; padding:0 5px; min-width:0; color:var(--h2-ink); font-size:12px; }
 .hf2heat{ table-layout:fixed; }
 .hf2heat th:first-child{ width:30%; }
+
+/* línea del corte del histórico / datos excluidos (encargo #1536) */
+.hf2corte{ font-size:12px; color:var(--h2-mut); margin:0 0 10px; line-height:1.45; }
+.hf2corte b{ color:var(--h2-ink); font-weight:600; }
