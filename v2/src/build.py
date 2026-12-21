@@ -170,8 +170,12 @@ rep("""      const f = store[isin] || (store[isin] = {meta: {}, rows: [], update
         catch(e){ est = {estado: "guardada_sin_actualizar", hasta: String(rows[rows.length - 1].date).slice(0, 10), motivo: (e && e.message) || "error"}; }
         (window.__hfSerieEstado = window.__hfSerieEstado || {})[isin] = est;
         if (est.estado === "actualizada"){ f.updatedAt = Date.now(); try{ await fdSaveDirty(); }catch(_){ } }
-        else if (est.estado === "guardada_sin_actualizar") fdState("ok", nombre + ": serie guardada hasta " + fdFmt(est.hasta) + " (" + est.motivo + ")");
-        else if (est.estado === "no_cuadra") fdState("ok", nombre + ": lo nuevo de Morningstar no cuadra con lo guardado; se enseña hasta " + fdFmt(est.hasta) + " (" + est.motivo + ")");
+        // aviso en la franja de avisos (visible también incrustado en la ficha del portal, donde la barra de arriba no sale)
+        const aviso = est.estado === "guardada_sin_actualizar" ? nombre + ": serie guardada hasta el " + fdFmt(est.hasta) + " (" + est.motivo + ")."
+          : est.estado === "no_cuadra" ? nombre + ": lo nuevo de Morningstar no cuadra con lo guardado; se enseña hasta el " + fdFmt(est.hasta) + " (" + est.motivo + ")." : "";
+        const bar = $("fdDataMsg");
+        if (bar && aviso){ bar.textContent = aviso; bar.dataset.serie = "1"; bar.style.background = "#FFF4DB"; bar.style.color = "#6B4A00"; bar.style.display = "flex"; }
+        else if (bar && bar.dataset.serie){ delete bar.dataset.serie; bar.style.background = bar.style.color = ""; bar.style.display = "none"; }
       }
       dpSyncToDatapack();
 """)

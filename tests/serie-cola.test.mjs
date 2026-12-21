@@ -102,6 +102,8 @@ eq(["Euro", "EuroHedge", "EUR", "USD Hedged", "usd", "", "n.a."].map(c => C.divi
 const H = fs.readFileSync(new URL("../v2/index.html", import.meta.url), "utf8");
 ok(H.includes("window.hfColaAlDia(isin, f, {guardarMeta"), "enganchada en fdEnsureSeries");
 ok(H.includes("root.hfColaAlDia = hfColaAlDia"), "hf2-cola.js dentro del v2");
+ok(H.includes('bar.dataset.serie = "1"'), "el aviso va a la franja de avisos (visible incrustado)");
+ok(/html\.hfEmbed header\.hfTop/.test(H) && !/html\.hfEmbed[^{]*#fdDataMsg/.test(H), "la franja de avisos no se oculta incrustado");
 ok(!/cada noche/.test(H.slice(H.indexOf("function fdEnsureSeries"))) , "sin «cada noche» en la carga");
 
 console.log("serie-cola: " + n + " comprobaciones OK");
