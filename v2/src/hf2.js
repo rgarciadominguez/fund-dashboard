@@ -836,6 +836,7 @@
   function initTheme(){
     var pref = null; try{ pref = localStorage.getItem("hf_theme"); }catch(_){ }
     var dark = pref ? pref === "dark" : !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    try{ var tq = new URLSearchParams(location.search).get("tema"); if (tq === "oscuro") dark = true; if (tq === "claro") dark = false; }catch(_){ }   // el portal manda su tema al incrustarla (#1531)
     var cb = $("hfClienteBtn");
     if (cb && !$("hf2Theme")){ var b = document.createElement("button"); b.type = "button"; b.id = "hf2Theme"; b.className = "hfTop__btn"; cb.parentNode.insertBefore(b, cb); b.addEventListener("click", function(){ setTheme(!DARK, true); tick(); }); }
     setTheme(dark, false);
