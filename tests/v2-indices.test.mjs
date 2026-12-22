@@ -16,9 +16,10 @@ const store = {
   FR0000989626: { meta: {}, rows: [fila("2026-12-01", 100), fila("2026-12-21", 100.1)] },
   ES0116567035: { meta: { indiceSugerido: { spec: "IDX_MSCI_ACWI_GROSS_Euro*25+FR0000989626*75", nombre: "x", motivo: "m",
                   nombres: { IDX_MSCI_ACWI_GROSS_Euro: "MSCI ACWI", FR0000989626: "Monetario euro (€STR)" } } }, rows: [] },
+  ES0175316019: { meta: { indiceSugerido: { spec: "IDX_HF_CARTERA_PERMANENTE", nombre: "Cartera permanente", motivo: "elegido por Rafa en el Catálogo", origen: "elegido", nombres: { IDX_HF_CARTERA_PERMANENTE: "Cartera permanente" } } }, rows: [] },
   XX0000000001: { meta: { benchmark: [{ id: "IDX_SP500_GROSS_Euro", peso: 100 }], indiceSugerido: monetario }, rows: [] },
 };
-const lazy = new Map([["FR0000989626", { d0: "2026-12-01", d1: "2026-12-21" }], ["IDX_MSCI_ACWI_GROSS_Euro", { d0: "2014-03-31", d1: "2026-12-15" }], ["IDX_SP500_GROSS_Euro", { d0: "2014-03-31", d1: "2026-12-15" }]]);
+const lazy = new Map([["FR0000989626", { d0: "2026-12-01", d1: "2026-12-21" }], ["IDX_MSCI_ACWI_GROSS_Euro", { d0: "2014-03-31", d1: "2026-12-15" }], ["IDX_SP500_GROSS_Euro", { d0: "2014-03-31", d1: "2026-12-15" }], ["IDX_HF_CARTERA_PERMANENTE", { d0: "2005-01-31", d1: "2026-12-15" }]]);
 const listeners = [];
 const win = { HF2: { lib: { $: () => null, esc: s => String(s), h: () => ({}), dES, tOf: r => T(r.date), pts: () => [], monthEnds: a => a, dISO: t => new Date(t).toISOString().slice(0, 10), clip: s => s, num: x => String(x) } },
   __fdStore: store, __fdLazy: () => lazy,
@@ -39,6 +40,11 @@ eq(I.choice("LU9999999999").spec, "", "sin sugerencia: sin índice");
 ok(/sin índice sugerido/.test(I.choice("LU9999999999").why), "dicho claro");
 // 3) lo elegido a mano manda
 eq(I.choice("XX0000000001").spec, "IDX_SP500_GROSS_Euro", "meta.benchmark manda sobre la sugerencia");
+// 3b) lo que Rafa eligió en el Catálogo del portal (encargo #1599) no sale como «sugerido»
+eq([I.choice("ES0175316019").spec, I.choice("ES0175316019").src], ["IDX_HF_CARTERA_PERMANENTE", "catalogo"], "elegido en el Catálogo");
+eq(I.label("IDX_HF_CARTERA_PERMANENTE"), "Cartera permanente", "nombre en llano del perfil");
+ok(!/<em>sugerido<\/em>/.test(I.button("ES0175316019", "Dunas")) && /Catálogo de fondos/.test(I.button("ES0175316019", "Dunas")), "el botón no dice «sugerido» y explica de dónde sale");
+ok(/<em>sugerido<\/em>/.test(I.button("LU0034353002", "DWS")), "lo sugerido sí lo dice");
 // 4) mezcla: nombres de cada parte desde la ficha
 eq(I.label("IDX_MSCI_ACWI_GROSS_Euro*25+FR0000989626*75"), "25 % MSCI ACWI + 75 % Monetario euro (€STR)", "mezcla con nombres");
 // 5) cobertura: «empieza el …» y «datos hasta el …», con el nombre del índice delante
