@@ -19635,8 +19635,8 @@ body.pdfExporting .pdfPairCard .pill {
     var bad = c.filter(function(x){ return !fresh(x.k); });
     if (!bad.length) return g;
     var ok = c.every(function(x){ return fresh(x.k) || (FALLBACK[x.k] && fresh(FALLBACK[x.k])); });
-    if (!ok) return { spec: "", why: g.why + " · " + bad.map(function(x){ return nameOf(x.k); }).join(", ") + " no está al día en el repositorio" };
-    return { spec: c.map(function(x){ return (fresh(x.k) ? x.k : FALLBACK[x.k]) + (c.length > 1 ? "*" + x.w : ""); }).join("+"), why: g.why + " · " + bad.map(function(x){ return nameOf(x.k); }).join(", ") + " no está al día: se usa " + bad.map(function(x){ return nameOf(FALLBACK[x.k]); }).join(", ") + " (aprox.)" };
+    if (!ok) return { spec: "", origen: g.origen, why: g.why + " · " + bad.map(function(x){ return nameOf(x.k); }).join(", ") + " no está al día en el repositorio" };
+    return { spec: c.map(function(x){ return (fresh(x.k) ? x.k : FALLBACK[x.k]) + (c.length > 1 ? "*" + x.w : ""); }).join("+"), origen: g.origen, why: g.why + " · " + bad.map(function(x){ return nameOf(x.k); }).join(", ") + " no está al día: se usa " + bad.map(function(x){ return nameOf(FALLBACK[x.k]); }).join(", ") + " (aprox.)" };
   }
   /* fecha final de un índice del repositorio y si está al día (≤ 60 días del más reciente) */
   function endOf(k){ var lz = window.__fdLazy ? window.__fdLazy() : null, e = lz && lz.get ? lz.get(k) : null; if (e && e.d1) return Date.parse(e.d1 + "T00:00:00Z"); var r = rowsOf(k); return r ? L.tOf(r[r.length - 1]) : null; }
@@ -19644,7 +19644,7 @@ body.pdfExporting .pdfPairCard .pill {
   function fresh(k){ if (!exists(k)) return false; var e = endOf(k), n = newest(); return !(e && n && e < n - 60 * 864e5); }
   function suggestRaw(isin){
     var m = sugerida(isin);
-    if (m) return { spec: m.spec || "", why: m.motivo || "" };
+    if (m) return { spec: m.spec || "", why: m.motivo || "", origen: m.origen || "" };
     return { spec: "", why: "sin índice sugerido para esta clase todavía" };
   }
 
@@ -19660,7 +19660,8 @@ body.pdfExporting .pdfPairCard .pill {
     if (!isin) return { spec: "", src: "none", why: "" };
     if (isin in LOCAL) return { spec: LOCAL[isin], src: "elegido", why: "" };
     var s = saved(isin); if (s != null) return { spec: s, src: "guardado", why: "" };
-    var g = suggest(isin); return { spec: g.spec || "", src: "sugerido", why: g.why };
+    /* lo que eligió Rafa en el Catálogo de fondos del portal (encargo #1599: meta.indiceSugerido.origen = "elegido") no es una sugerencia */
+    var g = suggest(isin); return { spec: g.spec || "", src: g.origen === "elegido" ? "catalogo" : "sugerido", why: g.why };
   }
   function parse(spec){ if (!spec) return []; return String(spec).split("+").map(function(x){ var a = x.split("*"); return { k: a[0], w: a.length > 1 ? Number(a[1]) : 100 }; }).filter(function(x){ return x.k && x.w > 0; }); }
   function nameOf(k){ var ng = nombresGuardados(); if (ng[k]) return ng[k]; return NAMES[k] || (NAMES[String(k).replace(/_USD$/, "_Euro")] ? NAMES[String(k).replace(/_USD$/, "_Euro")].replace(/ \(en EUR\)/, "") + " (USD)" : String(k).replace(/^IDX_/, "").replace(/_(Euro|USD)$/, "").replace(/_/g, " ")); }
@@ -19768,7 +19769,7 @@ body.pdfExporting .pdfPairCard .pill {
     var picked = cur.src === "sugerido" ? null : cur.spec;
     function it(spec, txt, sub, on){ return '<button type="button" class="it' + (on ? " on" : "") + '" data-s="' + esc(spec) + '"><span>' + txt + (sub ? "<small>" + sub + "</small>" : "") + "</span>" + (on ? "<em>✓</em>" : "") + "</button>"; }
     var html = '<h6>Índice de referencia' + (opts.name ? " · " + esc(L.clip(opts.name, 34)) : "") + "</h6>";
-    html += it(sg.spec || "", "<b>Sugerido:</b> " + esc(label(sg.spec)), esc(sg.why || ""), cur.src === "sugerido");
+    html += it(sg.spec || "", (sg.origen === "elegido" ? "<b>Elegido en el Catálogo:</b> " : "<b>Sugerido:</b> ") + esc(label(sg.spec)), esc(sg.why || ""), cur.src === "sugerido" || cur.src === "catalogo");
     if (picked && parse(picked).length > 1) html += it(picked, esc(label(picked)), "mezcla elegida · rebalanceo mensual", true);
     var av = available(), gs = {};
     av.forEach(function(k){ (gs[group(k)] = gs[group(k)] || []).push(k); });
@@ -19804,7 +19805,7 @@ body.pdfExporting .pdfPairCard .pill {
   /* botón «Índice: X · sugerido ▾» */
   function button(isin, name, cls){
     var c = choice(isin);
-    return '<button type="button" class="hf2idxb ' + (cls || "") + '" data-hf2idx="' + esc(isin) + '" data-n="' + esc(name || "") + '" title="' + esc(c.src === "sugerido" ? "Sugerido (" + c.why + "). Pulsa para elegir otro o confirmarlo." : "Índice de referencia guardado en la ficha del fondo. Pulsa para cambiarlo.") + '">' +
+    return '<button type="button" class="hf2idxb ' + (cls || "") + '" data-hf2idx="' + esc(isin) + '" data-n="' + esc(name || "") + '" title="' + esc(c.src === "sugerido" ? "Sugerido (" + c.why + "). Pulsa para elegir otro o confirmarlo." : c.src === "catalogo" ? "Elegido por Rafa en el Catálogo de fondos del portal. Pulsa para cambiarlo solo aquí." : "Índice de referencia guardado en la ficha del fondo. Pulsa para cambiarlo.") + '">' +
       '<i></i>' + esc(label(c.spec)) + (c.src === "sugerido" && c.spec ? ' <em>sugerido</em>' : "") + ' <span aria-hidden="true">▾</span></button>';
   }
   function bind(root){
