@@ -39,6 +39,13 @@
     return { short: short, sub: a.slice(1).filter(function(x){ return !BROKERS.test(x) && /[a-z0-9]/i.test(x); }).join(" · ") };
   }
   function clip(s, n){ s = String(s); return s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s; }
+  /* serie de un FONDO que no se pudo poner al día: nota junto al fondo (nunca la franja de arriba, encargo #1595) */
+  function serieAviso(isin){
+    var e = isin && window.__hfSerieEstado && window.__hfSerieEstado[isin];
+    if (!e || !e.hasta || (e.estado !== "guardada_sin_actualizar" && e.estado !== "no_cuadra")) return "";
+    return "Fondo con datos hasta el " + dES(Date.parse(String(e.hasta).slice(0, 10) + "T00:00:00Z"));
+  }
+  window.addEventListener("hf:serie-al-dia", function(){ C.sig = ""; F.sig = ""; if (window.HF2B) HF2B.state.sig = ""; });
 
   /* ---------------- cálculo de lo que se enseña (definiciones estándar) ---------------- */
   function pts(series, t0, t1){
@@ -608,7 +615,7 @@
     var html = '<table class="hf2tbl"><thead><tr class="grp"><th></th><th colspan="3">Ficha</th><th colspan="8">Desde el inicio de cada fondo</th><th class="sepl">Índice</th>' + (wide ? "<th></th>" : "") + '</tr><tr><th>Fondo</th>' +
       cols.map(function(c){ return '<th data-k="' + c[0] + '" title="' + esc(TIP[c[0]]) + '" class="' + (c[0] === "xs" || c[0] === "ann" ? "sepl " : "") + (C.sort === c[0] ? "s" + (C.asc ? " asc" : "") : "") + '">' + c[1] + "</th>"; }).join("") + (wide ? "<th></th>" : "") + "</tr></thead><tbody>";
     rows.forEach(function(it){
-      html += '<tr><td><div class="nm two"><i style="background:' + it.color + '"></i><span><b title="' + esc(it.short) + '">' + esc(clip(it.short, 30)) + "</b>" + (it.sub ? "<small>" + esc(clip(it.sub, 34)) + "</small>" : "") + "</span></div></td>";
+      html += '<tr><td><div class="nm two"><i style="background:' + it.color + '"></i><span><b title="' + esc(it.short) + '">' + esc(clip(it.short, 30)) + "</b>" + (it.sub ? "<small>" + esc(clip(it.sub, 34)) + "</small>" : "") + (serieAviso(it.isin) ? '<small class="w">' + esc(serieAviso(it.isin)) + "</small>" : "") + "</span></div></td>";
       cols.forEach(function(c){
         var k = c[0], v = key(it, k), txt, cls = "";
         if (k === "t0") txt = v == null ? "—" : '<span class="mut">' + yr(v) + "</span>";
@@ -643,8 +650,8 @@
       var seen = {};
       items.forEach(function(it){ var sp = it.ix.spec; if (!sp || seen[sp]) return; seen[sp] = 1;
         var ip = HF2I.series(sp); if (!ip || !ip.length) return;
-        var q = ip.filter(function(x){ return x[0] >= rg[0] - 20 * 864e5 && x[0] <= rg[1]; }); if (q.length < 2) { warn.push(HF2I.label(sp) + " no tiene datos en el periodo"); return; }
-        var w = HF2I.cover(ip, rg[0], rg[1]); if (w) warn.push(HF2I.label(sp) + " " + w);
+        var q = ip.filter(function(x){ return x[0] >= rg[0] - 20 * 864e5 && x[0] <= rg[1]; }); if (q.length < 2) { warn.push("Índice " + HF2I.label(sp) + ": sin datos en el periodo"); return; }
+        var w = HF2I.coverText(sp, ip, rg[0], rg[1]); if (w) warn.push(w);
         idxs.push({ short: HF2I.label(sp), color: MUT, dash: IDXDASH[idxs.length % IDXDASH.length], lw: 1.4, p: q, st: stats(q), idx: true }); });
       evo = evo.concat(idxs);
     }
@@ -832,7 +839,7 @@
     var ix = isin && window.HF2I ? HF2I.choice(isin) : { spec: "", src: "none" }, ip = ix.spec ? HF2I.series(ix.spec) : [], ipP = [], xs = null, cov = "", idxIt = null;
     if (ip && ip.length){
       ipP = ip.filter(function(x){ return x[0] >= p[0][0] - 20 * 864e5 && x[0] <= tEnd; });
-      cov = HF2I.cover(ip, p[0][0], tEnd);
+      cov = HF2I.coverText(ix.spec, ip, p[0][0], tEnd);
       if (ipP.length >= 2){
         var off = 0; if (ipP[0][0] > p[0][0] + 20 * 864e5){ var fv = null; p.forEach(function(x){ if (x[0] <= ipP[0][0]) fv = x[1]; }); off = fv ? fv / p[0][1] - 1 : 0; }
         idxIt = { short: HF2I.label(ix.spec), color: MUT, dash: true, lw: 1.5, p: ipP, st: stats(ipP), idx: true, off: off };
@@ -851,9 +858,9 @@
     }
     $("hf2FIdx").innerHTML = isin && window.HF2I ? '<span>Índice de referencia</span>' + HF2I.button(isin, nm.short) : "";
     if (window.HF2I) HF2I.bind($("hf2FIdx"));
-    $("hf2FEvoS").innerHTML = "rentabilidad acumulada en el periodo" + (idxIt ? ' · <span class="hf2dsh"></span> ' + esc(idxIt.short) : "") + (ix.spec && ip === null ? " · cargando índice…" : "") + (cov ? ' · <span class="w">el índice ' + esc(cov) + "</span>" : "");
+    $("hf2FEvoS").innerHTML = "rentabilidad acumulada en el periodo" + (idxIt ? ' · <span class="hf2dsh"></span> ' + esc(idxIt.short) : "") + (ix.spec && ip === null ? " · cargando índice…" : "") + (cov ? ' · <span class="w">' + esc(cov) + "</span>" : "");
     $("hf2FName").textContent = nm.short;
-    $("hf2FSub").textContent = [nm.sub, dES(p[0][0]) + " – " + dES(tEnd)].filter(Boolean).join("  ·  ");
+    $("hf2FSub").textContent = [nm.sub, dES(p[0][0]) + " – " + dES(tEnd), serieAviso(isin)].filter(Boolean).join("  ·  ");
     $("hf2FKpis").innerHTML = (st.ann != null ? kpi("Anualizada", pct(st.ann, 1, true), st.ann < 0 ? "neg" : "pos") : "") + kpi("Acumulada", pct(st.cum, Math.abs(st.cum) >= 1 ? 0 : 1, true), st.ann == null ? (st.cum < 0 ? "neg" : "pos") : "") +
       kpi("Volatilidad", pct(st.vol, 1), "", "Anualizada, con cierres mensuales") + kpi("Sharpe", sharpe == null ? "—" : num(sharpe, 2), "", "Exceso sobre el monetario en euros (€STR) con rentabilidades mensuales del periodo, anualizado") +
       kpi("Máx. caída", pct(st.mdd, 1), "", "De pico a valle con cierres diarios") +

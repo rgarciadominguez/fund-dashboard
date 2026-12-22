@@ -14378,14 +14378,9 @@ async function mstDoSearch(){
         f.updatedAt = Date.now();
         dpSyncToDatapack();                       // guarda (fuera del modo incrustado) y deja la serie completa en memoria
       }
-      const aviso = (est.estado === "guardada_sin_actualizar" || est.estado === "no_cuadra") && est.hasta
-        ? nombre + ": serie hasta el " + fdFmt(est.hasta) + "." : "";
-      const bar = $("fdDataMsg");
-      if (bar && aviso){
-        const ya = bar.dataset.serie ? bar.textContent.split(" · ").filter(x => x && x.indexOf(nombre + ":") !== 0) : [];
-        bar.textContent = ya.concat([aviso]).join(" · "); bar.dataset.serie = "1";
-        bar.style.background = "#FFF4DB"; bar.style.color = "#6B4A00"; bar.style.display = "flex";
-      }
+      // encargo #1595: el aviso ya NO va a la franja de arriba (a todo el ancho y con el nombre a secas parecía un fondo
+      // que nadie había pedido): la v2 lo enseña junto al fondo («Fondo con datos hasta el …», hf2.js serieAviso) al
+      // recibir hf:serie-al-dia; la franja queda para lo que impide usar la herramienta (no carga el repositorio).
       try{ window.dispatchEvent(new CustomEvent("hf:serie-al-dia", {detail: {isin, estado: est}})); }catch(_){ }
       return est;
     })();
@@ -14418,7 +14413,9 @@ async function mstDoSearch(){
       f.rows = rows; f.updatedAt = Date.now();
       fdSigMap().set(isin, fdSig(isin));
       dpSyncToDatapack();
-      if (window.hfColaAlDia) fdColaEnSegundoPlano(isin, f, nombre, rows);
+      // solo los ISIN: los índices IDX_* (Investing) y las carteras C-* no están en Morningstar (encargo #1595: pedirles
+      // la cola daba «no cuadra» / «serie hasta el …» con el nombre del índice a secas en la franja de arriba)
+      if (window.hfColaAlDia && /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(isin)) fdColaEnSegundoPlano(isin, f, nombre, rows);
     })().finally(() => { fdPending.delete(isin); if (window.HFCarga) HFCarga.off('s:' + isin); });
     fdPending.set(isin, pr);
     return pr;
@@ -18165,6 +18162,13 @@ body.pdfExporting .pdfPairCard .pill {
     return { short: short, sub: a.slice(1).filter(function(x){ return !BROKERS.test(x) && /[a-z0-9]/i.test(x); }).join(" · ") };
   }
   function clip(s, n){ s = String(s); return s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s; }
+  /* serie de un FONDO que no se pudo poner al día: nota junto al fondo (nunca la franja de arriba, encargo #1595) */
+  function serieAviso(isin){
+    var e = isin && window.__hfSerieEstado && window.__hfSerieEstado[isin];
+    if (!e || !e.hasta || (e.estado !== "guardada_sin_actualizar" && e.estado !== "no_cuadra")) return "";
+    return "Fondo con datos hasta el " + dES(Date.parse(String(e.hasta).slice(0, 10) + "T00:00:00Z"));
+  }
+  window.addEventListener("hf:serie-al-dia", function(){ C.sig = ""; F.sig = ""; if (window.HF2B) HF2B.state.sig = ""; });
 
   /* ---------------- cálculo de lo que se enseña (definiciones estándar) ---------------- */
   function pts(series, t0, t1){
@@ -18734,7 +18738,7 @@ body.pdfExporting .pdfPairCard .pill {
     var html = '<table class="hf2tbl"><thead><tr class="grp"><th></th><th colspan="3">Ficha</th><th colspan="8">Desde el inicio de cada fondo</th><th class="sepl">Índice</th>' + (wide ? "<th></th>" : "") + '</tr><tr><th>Fondo</th>' +
       cols.map(function(c){ return '<th data-k="' + c[0] + '" title="' + esc(TIP[c[0]]) + '" class="' + (c[0] === "xs" || c[0] === "ann" ? "sepl " : "") + (C.sort === c[0] ? "s" + (C.asc ? " asc" : "") : "") + '">' + c[1] + "</th>"; }).join("") + (wide ? "<th></th>" : "") + "</tr></thead><tbody>";
     rows.forEach(function(it){
-      html += '<tr><td><div class="nm two"><i style="background:' + it.color + '"></i><span><b title="' + esc(it.short) + '">' + esc(clip(it.short, 30)) + "</b>" + (it.sub ? "<small>" + esc(clip(it.sub, 34)) + "</small>" : "") + "</span></div></td>";
+      html += '<tr><td><div class="nm two"><i style="background:' + it.color + '"></i><span><b title="' + esc(it.short) + '">' + esc(clip(it.short, 30)) + "</b>" + (it.sub ? "<small>" + esc(clip(it.sub, 34)) + "</small>" : "") + (serieAviso(it.isin) ? '<small class="w">' + esc(serieAviso(it.isin)) + "</small>" : "") + "</span></div></td>";
       cols.forEach(function(c){
         var k = c[0], v = key(it, k), txt, cls = "";
         if (k === "t0") txt = v == null ? "—" : '<span class="mut">' + yr(v) + "</span>";
@@ -18769,8 +18773,8 @@ body.pdfExporting .pdfPairCard .pill {
       var seen = {};
       items.forEach(function(it){ var sp = it.ix.spec; if (!sp || seen[sp]) return; seen[sp] = 1;
         var ip = HF2I.series(sp); if (!ip || !ip.length) return;
-        var q = ip.filter(function(x){ return x[0] >= rg[0] - 20 * 864e5 && x[0] <= rg[1]; }); if (q.length < 2) { warn.push(HF2I.label(sp) + " no tiene datos en el periodo"); return; }
-        var w = HF2I.cover(ip, rg[0], rg[1]); if (w) warn.push(HF2I.label(sp) + " " + w);
+        var q = ip.filter(function(x){ return x[0] >= rg[0] - 20 * 864e5 && x[0] <= rg[1]; }); if (q.length < 2) { warn.push("Índice " + HF2I.label(sp) + ": sin datos en el periodo"); return; }
+        var w = HF2I.coverText(sp, ip, rg[0], rg[1]); if (w) warn.push(w);
         idxs.push({ short: HF2I.label(sp), color: MUT, dash: IDXDASH[idxs.length % IDXDASH.length], lw: 1.4, p: q, st: stats(q), idx: true }); });
       evo = evo.concat(idxs);
     }
@@ -18958,7 +18962,7 @@ body.pdfExporting .pdfPairCard .pill {
     var ix = isin && window.HF2I ? HF2I.choice(isin) : { spec: "", src: "none" }, ip = ix.spec ? HF2I.series(ix.spec) : [], ipP = [], xs = null, cov = "", idxIt = null;
     if (ip && ip.length){
       ipP = ip.filter(function(x){ return x[0] >= p[0][0] - 20 * 864e5 && x[0] <= tEnd; });
-      cov = HF2I.cover(ip, p[0][0], tEnd);
+      cov = HF2I.coverText(ix.spec, ip, p[0][0], tEnd);
       if (ipP.length >= 2){
         var off = 0; if (ipP[0][0] > p[0][0] + 20 * 864e5){ var fv = null; p.forEach(function(x){ if (x[0] <= ipP[0][0]) fv = x[1]; }); off = fv ? fv / p[0][1] - 1 : 0; }
         idxIt = { short: HF2I.label(ix.spec), color: MUT, dash: true, lw: 1.5, p: ipP, st: stats(ipP), idx: true, off: off };
@@ -18977,9 +18981,9 @@ body.pdfExporting .pdfPairCard .pill {
     }
     $("hf2FIdx").innerHTML = isin && window.HF2I ? '<span>Índice de referencia</span>' + HF2I.button(isin, nm.short) : "";
     if (window.HF2I) HF2I.bind($("hf2FIdx"));
-    $("hf2FEvoS").innerHTML = "rentabilidad acumulada en el periodo" + (idxIt ? ' · <span class="hf2dsh"></span> ' + esc(idxIt.short) : "") + (ix.spec && ip === null ? " · cargando índice…" : "") + (cov ? ' · <span class="w">el índice ' + esc(cov) + "</span>" : "");
+    $("hf2FEvoS").innerHTML = "rentabilidad acumulada en el periodo" + (idxIt ? ' · <span class="hf2dsh"></span> ' + esc(idxIt.short) : "") + (ix.spec && ip === null ? " · cargando índice…" : "") + (cov ? ' · <span class="w">' + esc(cov) + "</span>" : "");
     $("hf2FName").textContent = nm.short;
-    $("hf2FSub").textContent = [nm.sub, dES(p[0][0]) + " – " + dES(tEnd)].filter(Boolean).join("  ·  ");
+    $("hf2FSub").textContent = [nm.sub, dES(p[0][0]) + " – " + dES(tEnd), serieAviso(isin)].filter(Boolean).join("  ·  ");
     $("hf2FKpis").innerHTML = (st.ann != null ? kpi("Anualizada", pct(st.ann, 1, true), st.ann < 0 ? "neg" : "pos") : "") + kpi("Acumulada", pct(st.cum, Math.abs(st.cum) >= 1 ? 0 : 1, true), st.ann == null ? (st.cum < 0 ? "neg" : "pos") : "") +
       kpi("Volatilidad", pct(st.vol, 1), "", "Anualizada, con cierres mensuales") + kpi("Sharpe", sharpe == null ? "—" : num(sharpe, 2), "", "Exceso sobre el monetario en euros (€STR) con rentabilidades mensuales del periodo, anualizado") +
       kpi("Máx. caída", pct(st.mdd, 1), "", "De pico a valle con cierres diarios") +
@@ -19077,7 +19081,7 @@ body.pdfExporting .pdfPairCard .pill {
         var g = {}; r[1].forEach(function(x){ g[x.fund_group_id] = x; });
         r[0].forEach(function(f){
           var G = g[f.fund_group_id] || {};
-          TAX.by[f.isin] = { tipo: TIPO[norm(String(G.tipo_activo || "").replace(/_/g, " "))] || "", geo: GEO[norm(G.geografia)] || (G.geografia || ""), rf: G.categoria_rf || "", plazo: plazos(G.plazo),
+          TAX.by[f.isin] = { grupo: f.fund_group_id || "", tipo: TIPO[norm(String(G.tipo_activo || "").replace(/_/g, " "))] || "", geo: GEO[norm(G.geografia)] || (G.geografia || ""), rf: G.categoria_rf || "", plazo: plazos(G.plazo),
             srri: G.srri || null, car: list(G.caracteristicas_especiales), brokers: list(f.broker_disponible), dist: f.distribucion || "", gestora: G.gestora || "",
             clas: f.clasificacion_user || G.clasificacion_user_default || "", divisa: f.divisa ? String(f.divisa).toUpperCase() + (f.divisa_hedge_bool ? " cubierta" : "") : "",
             ter: num(f.ter_pct), cg: num(f.comision_gestion_pct), bmk: f.benchmark || "", aum: num(G.aum_meur), catms: G.categoria_morningstar || "", tema: G.tema_sector || "" };
@@ -19331,10 +19335,13 @@ body.pdfExporting .pdfPairCard .pill {
 })();
 
 /* ==========================================================================
-   HF2 · índice de referencia (nov-2026). Sugiere un índice por fondo con la
-   tabla de abajo (editable), deja cambiarlo y lo guarda en la ficha del fondo
-   del repositorio (meta.benchmark, solo ese campo). Las series son las IDX_*
-   del propio repositorio (versión en euros). Un índice no limita el periodo.
+   HF2 · índice de referencia. La SUGERENCIA ya no se calcula aquí (encargo
+   #1595): la regla vive en UN sitio, fund-analyzer config/indices_referencia.json,
+   y tools/indice_referencia la deja en la ficha de cada clase del repositorio
+   (meta.indiceSugerido = {spec, nombre, motivo, nombres}); aquí solo se LEE
+   (una clase sin ficha usa la de otra clase de su mismo fondo). Lo elegido a
+   mano (meta.benchmark, solo ese campo) manda. Las series son las del propio
+   repositorio (IDX_* o un fondo indexado). Un índice no limita el periodo.
    ========================================================================== */
 (function(){
   "use strict";
@@ -19360,51 +19367,29 @@ body.pdfExporting .pdfPairCard .pill {
       G3 = "IDX_EUROZONE_3_YEARS_GOV_Euro", G5 = "IDX_EUROZONE_5_YEARS_GOV_Euro", G10 = "IDX_EUROZONE_10_YEARS_GOV_Euro", GOLD = "IDX_BLOOMBERG_GOLD_TR_Euro";
   function mix(a){ return a.map(function(x){ return x[0] + "*" + x[1]; }).join("+"); }   // [[clave, peso %]] → "IDX_A*50+IDX_B*50"
 
-  /* ---------- 1) texto «benchmark» del catálogo → índice (primera regla que encaje) ---------- */
-  var TEXT_RULES = [
-    [/permanente/i, mix([[ACWI, 25], [G10, 25], [GOLD, 25], [G3, 25]]), "cartera permanente"],
-    [/75\s*%\s*rv/i, mix([[ACWI, 75], [G5, 25]]), "75 % RV / 25 % RF"],
-    [/40\s*%\s*rv/i, mix([[ACWI, 40], [G5, 60]]), "40 % RV / 60 % RF"],
-    [/25\s*%\s*rv/i, mix([[ACWI, 25], [G5, 75]]), "25 % RV / 75 % RF"],
-    [/small/i, null, "small"],                                  // se resuelve abajo según la zona
-    [/acwi/i, ACWI, ""], [/msci world|mundial/i, WORLD, ""], [/sp ?500|s&p/i, SP, ""],
-    [/emerg/i, EM, ""], [/india/i, "IDX_MSCI_INDIA_NET_Euro", ""], [/china/i, "IDX_MSCI_CHINA_NET_Euro", ""],
-    [/jap[oó]n|pac[ií]fico/i, PAC, "aprox."], [/euro ?stoxx|europe|europa/i, EUR, ""],
-    [/euribor|corto plazo/i, G3, "aprox."], [/medio plazo/i, G5, ""], [/largo plazo/i, G10, ""],
-    [/\boro\b|gold/i, GOLD, ""], [/reit/i, "IDX_REITS_EUROPA_Euro", "aprox."],
-    [/high yield|cat[aá]strofe|ibex/i, "", "sin índice equivalente en el repositorio"]
-  ];
-  /* ---------- 2) si no hay texto: tipo · zona · categoría RF · plazo ---------- */
-  function byTax(t){
-    var tipo = t.tipo || "", geo = t.geo || "", car = (t.car || []).join(" ").toLowerCase(), cm = String(t.catms || "").toLowerCase(), pz = t.plazo || [];
-    if (!tipo) tipo = /money market|monetari/.test(cm) ? "Monetario" : /bond|renta fija/.test(cm) ? "Renta fija" : /allocation|mixto/.test(cm) ? "Mixtos" : /equity|renta variable|rv /.test(cm) ? "Renta variable" : /commodit|precious|oro/.test(cm) ? "Materias primas" : "";
-    if (tipo === "Monetario") return [G3, "monetario → deuda eurozona 3A (aprox.)"];
-    if (tipo === "Renta fija"){
-      if (/high yield|cat[aá]strofe|ils/.test(car) || /high yield/.test(cm)) return ["", "renta fija high yield / ILS: sin índice equivalente"];
-      if (pz.indexOf("Corto") >= 0 || /corto|ultra short|short/.test(cm)) return [G3, "renta fija corto plazo"];
-      if (pz.indexOf("Largo") >= 0 || /largo|long/.test(cm)) return [G10, "renta fija largo plazo"];
-      return [G5, "renta fija"];
+  /* ---------- la sugerencia guardada en la ficha (fund-analyzer tools/indice_referencia, encargo #1595) ---------- */
+  var GRUPOS = null;   // fund_group_id → [isin] (catálogo), para las clases sin ficha en el repositorio
+  function sugerida(isin){
+    var f = store()[isin], m = f && f.meta && f.meta.indiceSugerido;
+    if (m && typeof m.spec === "string") return m;
+    var t = (window.HF2P && HF2P.info) ? (HF2P.info(isin) || {}) : {}, g = t.grupo;
+    if (!g || !window.HF2P || !HF2P.tax) return null;
+    if (!GRUPOS || GRUPOS.n !== Object.keys(HF2P.tax.by).length){
+      GRUPOS = { n: Object.keys(HF2P.tax.by).length, m: {} };
+      Object.keys(HF2P.tax.by).forEach(function(k){ var gg = HF2P.tax.by[k].grupo; if (gg) (GRUPOS.m[gg] = GRUPOS.m[gg] || []).push(k); });
     }
-    if (tipo === "Mixtos"){
-      if (/defensiv|conservad|cautious|prudente/.test(cm)) return [mix([[ACWI, 30], [G5, 70]]), "mixto defensivo"];
-      if (/agresiv|aggressive|dinámic|dinamic/.test(cm)) return [mix([[ACWI, 75], [G5, 25]]), "mixto agresivo"];
-      return [mix([[ACWI, 50], [G5, 50]]), "mixto"];
-    }
-    if (tipo === "Materias primas") return /oro|gold|preciosos/.test(cm + " " + String(t.tema || "").toLowerCase()) ? [GOLD, "oro"] : ["", "materias primas: sin índice equivalente"];
-    if (tipo === "Renta variable" || /rv |renta variable|equity/.test(cm)){
-      var small = /small|peque/.test(car + " " + cm);
-      if (small) return /europ|espa/i.test(geo + " " + cm) ? [SME, "small caps Europa"] : (/EE\. UU\./.test(geo) || /^us |usa/.test(cm)) ? ["IDX_MSCI_US_SMALL_GROSS_Euro", "small caps EE. UU."] : [SMW, "small caps"];
-      if (/reit/.test(car)) return ["IDX_REITS_EUROPA_Euro", "REITs (aprox.)"];
-      if (/Europa|España|Nórdicos/.test(geo) || /europ|españa|zona euro|eurozona/.test(cm)) return [EUR, "renta variable Europa"];
-      if (/EE\. UU\./.test(geo) || /ee\.? ?uu|usa|us large|estados unidos/.test(cm)) return [SP, "renta variable EE. UU."];
-      if (/Emergentes/.test(geo) || /emerg/.test(cm)) return [EM, "renta variable emergente"];
-      if (/Asia/.test(geo) || /jap[oó]n|asia|pac[ií]f/.test(cm)) return [PAC, "Asia-Pacífico (aprox.)"];
-      if (/india/.test(cm)) return ["IDX_MSCI_INDIA_NET_Euro", "India"];
-      if (/china/.test(cm)) return ["IDX_MSCI_CHINA_NET_Euro", "China"];
-      if (/Desarrollados/.test(geo)) return [WORLD, "renta variable desarrollados"];
-      return [ACWI, "renta variable global"];
-    }
-    return ["", "sin regla para este tipo de fondo"];
+    var hs = GRUPOS.m[g] || [];
+    for (var i = 0; i < hs.length; i++){ var h2 = store()[hs[i]], m2 = h2 && h2.meta && h2.meta.indiceSugerido; if (m2 && typeof m2.spec === "string") return m2; }
+    return null;
+  }
+  /* nombres de los índices: los que trae cada sugerencia guardada (mismo sitio que la regla); si no, la clave */
+  var NOMBRES = null, NOMBRES_N = -1;
+  function nombresGuardados(){
+    var st = store(), ks = Object.keys(st);
+    if (NOMBRES && NOMBRES_N === ks.length) return NOMBRES;
+    NOMBRES = {}; NOMBRES_N = ks.length;
+    ks.forEach(function(k){ var m = st[k] && st[k].meta && st[k].meta.indiceSugerido, n = m && m.nombres; if (n && typeof n === "object") Object.keys(n).forEach(function(x){ NOMBRES[x] = n[x]; }); });
+    return NOMBRES;
   }
   function suggest(isin){
     var g = suggestRaw(isin), c = parse(g.spec);
@@ -19420,17 +19405,9 @@ body.pdfExporting .pdfPairCard .pill {
   function newest(){ var lz = window.__fdLazy ? window.__fdLazy() : null, m = 0; if (lz && lz.forEach) lz.forEach(function(e, k){ if (/^IDX_/.test(k) && e && e.d1){ var t = Date.parse(e.d1 + "T00:00:00Z"); if (t > m) m = t; } }); return m; }
   function fresh(k){ if (!exists(k)) return false; var e = endOf(k), n = newest(); return !(e && n && e < n - 60 * 864e5); }
   function suggestRaw(isin){
-    var t = (window.HF2P && HF2P.info) ? (HF2P.info(isin) || {}) : {};
-    var txt = String(t.bmk || "");
-    if (txt){
-      for (var i = 0; i < TEXT_RULES.length; i++){
-        var r = TEXT_RULES[i]; if (!r[0].test(txt)) continue;
-        if (r[2] === "small") return { spec: /europ/i.test(txt) ? SME : SMW, why: "catálogo: «" + txt + "»" };
-        return { spec: r[1], why: "catálogo: «" + txt + "»" + (r[2] && r[1] ? " (" + r[2] + ")" : (r[1] ? "" : " · " + r[2])) };
-      }
-    }
-    var b = byTax(t);
-    return { spec: b[0], why: b[1] };
+    var m = sugerida(isin);
+    if (m) return { spec: m.spec || "", why: m.motivo || "" };
+    return { spec: "", why: "sin índice sugerido para esta clase todavía" };
   }
 
   /* ---------- elección: lo guardado en la ficha manda; si no, la sugerencia ---------- */
@@ -19448,7 +19425,7 @@ body.pdfExporting .pdfPairCard .pill {
     var g = suggest(isin); return { spec: g.spec || "", src: "sugerido", why: g.why };
   }
   function parse(spec){ if (!spec) return []; return String(spec).split("+").map(function(x){ var a = x.split("*"); return { k: a[0], w: a.length > 1 ? Number(a[1]) : 100 }; }).filter(function(x){ return x.k && x.w > 0; }); }
-  function nameOf(k){ return NAMES[k] || (NAMES[String(k).replace(/_USD$/, "_Euro")] ? NAMES[String(k).replace(/_USD$/, "_Euro")].replace(/ \(en EUR\)/, "") + " (USD)" : String(k).replace(/^IDX_/, "").replace(/_(Euro|USD)$/, "").replace(/_/g, " ")); }
+  function nameOf(k){ var ng = nombresGuardados(); if (ng[k]) return ng[k]; return NAMES[k] || (NAMES[String(k).replace(/_USD$/, "_Euro")] ? NAMES[String(k).replace(/_USD$/, "_Euro")].replace(/ \(en EUR\)/, "") + " (USD)" : String(k).replace(/^IDX_/, "").replace(/_(Euro|USD)$/, "").replace(/_/g, " ")); }
   function label(spec){ var c = parse(spec); if (!c.length) return "Sin índice"; if (c.length === 1) return nameOf(c[0].k); return c.map(function(x){ return x.w + " % " + nameOf(x.k); }).join(" + "); }
   function short(spec){ var c = parse(spec); if (!c.length) return "—"; if (c.length === 1) return nameOf(c[0].k); return c.map(function(x){ return x.w; }).join("/") + " " + c.map(function(x){ return nameOf(x.k).replace(/^Deuda eurozona /, "Gob. ").replace(/^MSCI /, ""); }).join("·"); }
 
@@ -19507,14 +19484,16 @@ body.pdfExporting .pdfPairCard .pill {
     var af = Math.pow(f1[1] / f0[1], 1 / yf) - 1, ai = Math.pow(i1[1] / i0[1], 1 / yi) - 1;
     return { d: af - ai, f: af, i: ai, t0: a, t1: b };
   }
-  /* aviso discreto cuando el índice no cubre el periodo */
+  /* aviso discreto cuando el índice no cubre el periodo: «empieza el …» / «datos hasta el …». Quien lo enseña
+     lo pone junto al índice y con su nombre: «Índice X: datos hasta el dd/mm/aaaa» (encargo #1595) */
   function cover(ip, t0, t1){
     if (!ip || !ip.length) return "";
     var a = ip[0][0], b = ip[ip.length - 1][0], w = [];
     if (a > t0 + 40 * 864e5) w.push("empieza el " + L.dES(a));
-    if (b < t1 - 40 * 864e5) w.push("termina el " + L.dES(b));
-    return w.join(" y ");
+    if (b < t1 - 5 * 864e5) w.push("datos hasta el " + L.dES(b));
+    return w.join(" · ");
   }
+  function coverText(spec, ip, t0, t1){ var c = cover(ip, t0, t1); return c ? "Índice " + label(spec) + ": " + c : ""; }
   /* índice de una cartera: mezcla de los índices de sus fondos por peso (o el global si ninguno tiene) */
   function portfolio(list){   // [{isin, w}]
     var acc = {}, tw = 0;
@@ -19601,9 +19580,9 @@ body.pdfExporting .pdfPairCard .pill {
   function exportState(){ return { cmpOn: !!I.cmpOn, bt: I.bt, local: Object.assign({}, LOCAL) }; }
   function importState(s){ if (!s || typeof s !== "object") return; I.cmpOn = !!s.cmpOn; I.bt = s.bt == null ? null : String(s.bt); if (s.local && typeof s.local === "object") Object.keys(s.local).forEach(function(k){ if (saved(k) == null) LOCAL[k] = String(s.local[k]); }); bump(); }
 
-  I.choice = choice; I.suggest = suggest; I.label = label; I.short = short; I.parse = parse; I.series = series; I.excess = excess; I.cover = cover; I.portfolio = portfolio;
+  I.choice = choice; I.suggest = suggest; I.label = label; I.short = short; I.parse = parse; I.series = series; I.excess = excess; I.cover = cover; I.coverText = coverText; I.sugerida = sugerida; I.portfolio = portfolio;
   I.open = open; I.button = button; I.bind = bind; I.persist = persist; I.exportState = exportState; I.importState = importState; I.bump = bump; I.nameOf = nameOf;
-  I.RULES = { text: TEXT_RULES, byTax: byTax }; I.fresh = fresh; I.endOf = endOf; I.toList = toList;
+  I.fresh = fresh; I.endOf = endOf; I.toList = toList;
   window.HF2I = I;
 })();
 

@@ -1,8 +1,11 @@
 /* ==========================================================================
-   HF2 · índice de referencia (nov-2026). Sugiere un índice por fondo con la
-   tabla de abajo (editable), deja cambiarlo y lo guarda en la ficha del fondo
-   del repositorio (meta.benchmark, solo ese campo). Las series son las IDX_*
-   del propio repositorio (versión en euros). Un índice no limita el periodo.
+   HF2 · índice de referencia. La SUGERENCIA ya no se calcula aquí (encargo
+   #1595): la regla vive en UN sitio, fund-analyzer config/indices_referencia.json,
+   y tools/indice_referencia la deja en la ficha de cada clase del repositorio
+   (meta.indiceSugerido = {spec, nombre, motivo, nombres}); aquí solo se LEE
+   (una clase sin ficha usa la de otra clase de su mismo fondo). Lo elegido a
+   mano (meta.benchmark, solo ese campo) manda. Las series son las del propio
+   repositorio (IDX_* o un fondo indexado). Un índice no limita el periodo.
    ========================================================================== */
 (function(){
   "use strict";
@@ -28,51 +31,29 @@
       G3 = "IDX_EUROZONE_3_YEARS_GOV_Euro", G5 = "IDX_EUROZONE_5_YEARS_GOV_Euro", G10 = "IDX_EUROZONE_10_YEARS_GOV_Euro", GOLD = "IDX_BLOOMBERG_GOLD_TR_Euro";
   function mix(a){ return a.map(function(x){ return x[0] + "*" + x[1]; }).join("+"); }   // [[clave, peso %]] → "IDX_A*50+IDX_B*50"
 
-  /* ---------- 1) texto «benchmark» del catálogo → índice (primera regla que encaje) ---------- */
-  var TEXT_RULES = [
-    [/permanente/i, mix([[ACWI, 25], [G10, 25], [GOLD, 25], [G3, 25]]), "cartera permanente"],
-    [/75\s*%\s*rv/i, mix([[ACWI, 75], [G5, 25]]), "75 % RV / 25 % RF"],
-    [/40\s*%\s*rv/i, mix([[ACWI, 40], [G5, 60]]), "40 % RV / 60 % RF"],
-    [/25\s*%\s*rv/i, mix([[ACWI, 25], [G5, 75]]), "25 % RV / 75 % RF"],
-    [/small/i, null, "small"],                                  // se resuelve abajo según la zona
-    [/acwi/i, ACWI, ""], [/msci world|mundial/i, WORLD, ""], [/sp ?500|s&p/i, SP, ""],
-    [/emerg/i, EM, ""], [/india/i, "IDX_MSCI_INDIA_NET_Euro", ""], [/china/i, "IDX_MSCI_CHINA_NET_Euro", ""],
-    [/jap[oó]n|pac[ií]fico/i, PAC, "aprox."], [/euro ?stoxx|europe|europa/i, EUR, ""],
-    [/euribor|corto plazo/i, G3, "aprox."], [/medio plazo/i, G5, ""], [/largo plazo/i, G10, ""],
-    [/\boro\b|gold/i, GOLD, ""], [/reit/i, "IDX_REITS_EUROPA_Euro", "aprox."],
-    [/high yield|cat[aá]strofe|ibex/i, "", "sin índice equivalente en el repositorio"]
-  ];
-  /* ---------- 2) si no hay texto: tipo · zona · categoría RF · plazo ---------- */
-  function byTax(t){
-    var tipo = t.tipo || "", geo = t.geo || "", car = (t.car || []).join(" ").toLowerCase(), cm = String(t.catms || "").toLowerCase(), pz = t.plazo || [];
-    if (!tipo) tipo = /money market|monetari/.test(cm) ? "Monetario" : /bond|renta fija/.test(cm) ? "Renta fija" : /allocation|mixto/.test(cm) ? "Mixtos" : /equity|renta variable|rv /.test(cm) ? "Renta variable" : /commodit|precious|oro/.test(cm) ? "Materias primas" : "";
-    if (tipo === "Monetario") return [G3, "monetario → deuda eurozona 3A (aprox.)"];
-    if (tipo === "Renta fija"){
-      if (/high yield|cat[aá]strofe|ils/.test(car) || /high yield/.test(cm)) return ["", "renta fija high yield / ILS: sin índice equivalente"];
-      if (pz.indexOf("Corto") >= 0 || /corto|ultra short|short/.test(cm)) return [G3, "renta fija corto plazo"];
-      if (pz.indexOf("Largo") >= 0 || /largo|long/.test(cm)) return [G10, "renta fija largo plazo"];
-      return [G5, "renta fija"];
+  /* ---------- la sugerencia guardada en la ficha (fund-analyzer tools/indice_referencia, encargo #1595) ---------- */
+  var GRUPOS = null;   // fund_group_id → [isin] (catálogo), para las clases sin ficha en el repositorio
+  function sugerida(isin){
+    var f = store()[isin], m = f && f.meta && f.meta.indiceSugerido;
+    if (m && typeof m.spec === "string") return m;
+    var t = (window.HF2P && HF2P.info) ? (HF2P.info(isin) || {}) : {}, g = t.grupo;
+    if (!g || !window.HF2P || !HF2P.tax) return null;
+    if (!GRUPOS || GRUPOS.n !== Object.keys(HF2P.tax.by).length){
+      GRUPOS = { n: Object.keys(HF2P.tax.by).length, m: {} };
+      Object.keys(HF2P.tax.by).forEach(function(k){ var gg = HF2P.tax.by[k].grupo; if (gg) (GRUPOS.m[gg] = GRUPOS.m[gg] || []).push(k); });
     }
-    if (tipo === "Mixtos"){
-      if (/defensiv|conservad|cautious|prudente/.test(cm)) return [mix([[ACWI, 30], [G5, 70]]), "mixto defensivo"];
-      if (/agresiv|aggressive|dinámic|dinamic/.test(cm)) return [mix([[ACWI, 75], [G5, 25]]), "mixto agresivo"];
-      return [mix([[ACWI, 50], [G5, 50]]), "mixto"];
-    }
-    if (tipo === "Materias primas") return /oro|gold|preciosos/.test(cm + " " + String(t.tema || "").toLowerCase()) ? [GOLD, "oro"] : ["", "materias primas: sin índice equivalente"];
-    if (tipo === "Renta variable" || /rv |renta variable|equity/.test(cm)){
-      var small = /small|peque/.test(car + " " + cm);
-      if (small) return /europ|espa/i.test(geo + " " + cm) ? [SME, "small caps Europa"] : (/EE\. UU\./.test(geo) || /^us |usa/.test(cm)) ? ["IDX_MSCI_US_SMALL_GROSS_Euro", "small caps EE. UU."] : [SMW, "small caps"];
-      if (/reit/.test(car)) return ["IDX_REITS_EUROPA_Euro", "REITs (aprox.)"];
-      if (/Europa|España|Nórdicos/.test(geo) || /europ|españa|zona euro|eurozona/.test(cm)) return [EUR, "renta variable Europa"];
-      if (/EE\. UU\./.test(geo) || /ee\.? ?uu|usa|us large|estados unidos/.test(cm)) return [SP, "renta variable EE. UU."];
-      if (/Emergentes/.test(geo) || /emerg/.test(cm)) return [EM, "renta variable emergente"];
-      if (/Asia/.test(geo) || /jap[oó]n|asia|pac[ií]f/.test(cm)) return [PAC, "Asia-Pacífico (aprox.)"];
-      if (/india/.test(cm)) return ["IDX_MSCI_INDIA_NET_Euro", "India"];
-      if (/china/.test(cm)) return ["IDX_MSCI_CHINA_NET_Euro", "China"];
-      if (/Desarrollados/.test(geo)) return [WORLD, "renta variable desarrollados"];
-      return [ACWI, "renta variable global"];
-    }
-    return ["", "sin regla para este tipo de fondo"];
+    var hs = GRUPOS.m[g] || [];
+    for (var i = 0; i < hs.length; i++){ var h2 = store()[hs[i]], m2 = h2 && h2.meta && h2.meta.indiceSugerido; if (m2 && typeof m2.spec === "string") return m2; }
+    return null;
+  }
+  /* nombres de los índices: los que trae cada sugerencia guardada (mismo sitio que la regla); si no, la clave */
+  var NOMBRES = null, NOMBRES_N = -1;
+  function nombresGuardados(){
+    var st = store(), ks = Object.keys(st);
+    if (NOMBRES && NOMBRES_N === ks.length) return NOMBRES;
+    NOMBRES = {}; NOMBRES_N = ks.length;
+    ks.forEach(function(k){ var m = st[k] && st[k].meta && st[k].meta.indiceSugerido, n = m && m.nombres; if (n && typeof n === "object") Object.keys(n).forEach(function(x){ NOMBRES[x] = n[x]; }); });
+    return NOMBRES;
   }
   function suggest(isin){
     var g = suggestRaw(isin), c = parse(g.spec);
@@ -88,17 +69,9 @@
   function newest(){ var lz = window.__fdLazy ? window.__fdLazy() : null, m = 0; if (lz && lz.forEach) lz.forEach(function(e, k){ if (/^IDX_/.test(k) && e && e.d1){ var t = Date.parse(e.d1 + "T00:00:00Z"); if (t > m) m = t; } }); return m; }
   function fresh(k){ if (!exists(k)) return false; var e = endOf(k), n = newest(); return !(e && n && e < n - 60 * 864e5); }
   function suggestRaw(isin){
-    var t = (window.HF2P && HF2P.info) ? (HF2P.info(isin) || {}) : {};
-    var txt = String(t.bmk || "");
-    if (txt){
-      for (var i = 0; i < TEXT_RULES.length; i++){
-        var r = TEXT_RULES[i]; if (!r[0].test(txt)) continue;
-        if (r[2] === "small") return { spec: /europ/i.test(txt) ? SME : SMW, why: "catálogo: «" + txt + "»" };
-        return { spec: r[1], why: "catálogo: «" + txt + "»" + (r[2] && r[1] ? " (" + r[2] + ")" : (r[1] ? "" : " · " + r[2])) };
-      }
-    }
-    var b = byTax(t);
-    return { spec: b[0], why: b[1] };
+    var m = sugerida(isin);
+    if (m) return { spec: m.spec || "", why: m.motivo || "" };
+    return { spec: "", why: "sin índice sugerido para esta clase todavía" };
   }
 
   /* ---------- elección: lo guardado en la ficha manda; si no, la sugerencia ---------- */
@@ -116,7 +89,7 @@
     var g = suggest(isin); return { spec: g.spec || "", src: "sugerido", why: g.why };
   }
   function parse(spec){ if (!spec) return []; return String(spec).split("+").map(function(x){ var a = x.split("*"); return { k: a[0], w: a.length > 1 ? Number(a[1]) : 100 }; }).filter(function(x){ return x.k && x.w > 0; }); }
-  function nameOf(k){ return NAMES[k] || (NAMES[String(k).replace(/_USD$/, "_Euro")] ? NAMES[String(k).replace(/_USD$/, "_Euro")].replace(/ \(en EUR\)/, "") + " (USD)" : String(k).replace(/^IDX_/, "").replace(/_(Euro|USD)$/, "").replace(/_/g, " ")); }
+  function nameOf(k){ var ng = nombresGuardados(); if (ng[k]) return ng[k]; return NAMES[k] || (NAMES[String(k).replace(/_USD$/, "_Euro")] ? NAMES[String(k).replace(/_USD$/, "_Euro")].replace(/ \(en EUR\)/, "") + " (USD)" : String(k).replace(/^IDX_/, "").replace(/_(Euro|USD)$/, "").replace(/_/g, " ")); }
   function label(spec){ var c = parse(spec); if (!c.length) return "Sin índice"; if (c.length === 1) return nameOf(c[0].k); return c.map(function(x){ return x.w + " % " + nameOf(x.k); }).join(" + "); }
   function short(spec){ var c = parse(spec); if (!c.length) return "—"; if (c.length === 1) return nameOf(c[0].k); return c.map(function(x){ return x.w; }).join("/") + " " + c.map(function(x){ return nameOf(x.k).replace(/^Deuda eurozona /, "Gob. ").replace(/^MSCI /, ""); }).join("·"); }
 
@@ -175,14 +148,16 @@
     var af = Math.pow(f1[1] / f0[1], 1 / yf) - 1, ai = Math.pow(i1[1] / i0[1], 1 / yi) - 1;
     return { d: af - ai, f: af, i: ai, t0: a, t1: b };
   }
-  /* aviso discreto cuando el índice no cubre el periodo */
+  /* aviso discreto cuando el índice no cubre el periodo: «empieza el …» / «datos hasta el …». Quien lo enseña
+     lo pone junto al índice y con su nombre: «Índice X: datos hasta el dd/mm/aaaa» (encargo #1595) */
   function cover(ip, t0, t1){
     if (!ip || !ip.length) return "";
     var a = ip[0][0], b = ip[ip.length - 1][0], w = [];
     if (a > t0 + 40 * 864e5) w.push("empieza el " + L.dES(a));
-    if (b < t1 - 40 * 864e5) w.push("termina el " + L.dES(b));
-    return w.join(" y ");
+    if (b < t1 - 5 * 864e5) w.push("datos hasta el " + L.dES(b));
+    return w.join(" · ");
   }
+  function coverText(spec, ip, t0, t1){ var c = cover(ip, t0, t1); return c ? "Índice " + label(spec) + ": " + c : ""; }
   /* índice de una cartera: mezcla de los índices de sus fondos por peso (o el global si ninguno tiene) */
   function portfolio(list){   // [{isin, w}]
     var acc = {}, tw = 0;
@@ -269,8 +244,8 @@
   function exportState(){ return { cmpOn: !!I.cmpOn, bt: I.bt, local: Object.assign({}, LOCAL) }; }
   function importState(s){ if (!s || typeof s !== "object") return; I.cmpOn = !!s.cmpOn; I.bt = s.bt == null ? null : String(s.bt); if (s.local && typeof s.local === "object") Object.keys(s.local).forEach(function(k){ if (saved(k) == null) LOCAL[k] = String(s.local[k]); }); bump(); }
 
-  I.choice = choice; I.suggest = suggest; I.label = label; I.short = short; I.parse = parse; I.series = series; I.excess = excess; I.cover = cover; I.portfolio = portfolio;
+  I.choice = choice; I.suggest = suggest; I.label = label; I.short = short; I.parse = parse; I.series = series; I.excess = excess; I.cover = cover; I.coverText = coverText; I.sugerida = sugerida; I.portfolio = portfolio;
   I.open = open; I.button = button; I.bind = bind; I.persist = persist; I.exportState = exportState; I.importState = importState; I.bump = bump; I.nameOf = nameOf;
-  I.RULES = { text: TEXT_RULES, byTax: byTax }; I.fresh = fresh; I.endOf = endOf; I.toList = toList;
+  I.fresh = fresh; I.endOf = endOf; I.toList = toList;
   window.HF2I = I;
 })();

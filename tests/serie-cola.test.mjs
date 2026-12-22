@@ -126,9 +126,11 @@ ok(!/await\s+window\.hfColaAlDia/.test(ens) && !/await\s+fdColaEnSegundoPlano/.t
 ok(H.includes("window.__hfColaPendientes().then"), "repintado de la acción cuando llega la cola");
 ok(/async function fdSaveDirty\(\)\{\s*let n = 0, err = 0;\s*if \(window\.HF_EMBED\) return \{n, err\};/.test(H), "incrustado: no intenta guardar en la nube");
 ok(/window\.__fdSaveMeta = async function\(isin, field, value\)\{\s*if \(window\.HF_EMBED\) return false;/.test(H), "incrustado: no marca la ficha");
-ok(!/serie guardada hasta el " \+ fdFmt\(est\.hasta\) \+ " \(/.test(H) && H.includes('": serie hasta el " + fdFmt(est.hasta) + "."'), "aviso en llano, sin motivo técnico");
+// encargo #1595: el aviso va JUNTO AL FONDO y dice que es un fondo; nunca a la franja de arriba con el nombre a secas
+ok(!H.includes('": serie hasta el " + fdFmt(est.hasta) + "."') && !H.includes('bar.dataset.serie = "1"'), "la cola no escribe en la franja de arriba");
+ok(H.includes('"Fondo con datos hasta el " + dES('), "aviso en llano junto al fondo, sin motivo técnico");
+ok(H.includes('if (window.hfColaAlDia && /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(isin)) fdColaEnSegundoPlano('), "solo se pide la cola de los ISIN (no de los índices IDX_*)");
 ok(H.includes("root.hfColaAlDia = hfColaAlDia"), "hf2-cola.js dentro del v2");
-ok(H.includes('bar.dataset.serie = "1"'), "el aviso va a la franja de avisos (visible incrustado)");
 ok(/html\.hfEmbed header\.hfTop/.test(H) && !/html\.hfEmbed[^{]*#fdDataMsg/.test(H), "la franja de avisos no se oculta incrustado");
 ok(!/cada noche/.test(H.slice(H.indexOf("function fdEnsureSeries"))) , "sin «cada noche» en la carga");
 
