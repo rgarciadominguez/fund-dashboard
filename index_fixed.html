@@ -1678,19 +1678,35 @@ function isMonthComplete(d){
    Regla: el cociente timeseries_growth / timeseries_price (misma divisa) solo cambia cuando el fondo reparte; si se
    aparta más del umbral del último nivel hay un reparto (salto = cociente nuevo / nivel). Serie = VL × producto de
    los saltos hasta cada fecha: arranca en el primer VL y en ACUMULACIÓN es exactamente el VL. Las filas de una clase
-   de reparto llevan además el VL puro en `vl`. No cambies el umbral aquí: se cambia en fund-analyzer. */
-const HF_REPARTOS = { umbral_reparto: 0.001 };
+   de reparto llevan además el VL puro en `vl`. No cambies el umbral aquí: se cambia en fund-analyzer.
+   Lo que el cociente NO es (encargo #1563, copia del #1567): antes del euro (fechas < euro_desde) Morningstar
+   convierte growth y VL con cambios distintos y el cociente lleva ruido → antes del euro no hay repartos y la primera
+   fecha en euros reancla; una subida igual a un cambio fijo del euro (cambios_euro, ± tol_redenominacion) es el VL
+   que pasa de la moneda antigua a euros → se aplica HACIA ATRÁS (salto 1/cambio en la primera fecha y el cambio en
+   la suya): después del euro la serie es el VL. Las bajadas del cociente siguen contando (el ruido se compensa). */
+const HF_REPARTOS = { umbral_reparto: 0.001, euro_desde: "1999-01-01",
+  cambios_euro: { DEM: 1.95583, FRF: 6.55957, ESP: 166.386, ITL: 1936.27, NLG: 2.20371, BEF: 40.3399,
+    ATS: 13.7603, PTE: 200.482, FIM: 5.94573, IEP: 0.787564, GRD: 340.75 },
+  tol_redenominacion: 0.005 };
+function hfEsRedenominacion(salto){
+  return Object.values(HF_REPARTOS.cambios_euro).some(c => c > 1 && Math.abs(salto / c - 1) <= HF_REPARTOS.tol_redenominacion);
+}
 function hfOrdenFecha(a, b){ return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1]; }
 // price, growth = [["AAAA-MM-DD", v], …] → [["AAAA-MM-DD", salto], …]
 function hfEventosReparto(price, growth){
   const g = new Map((growth || []).map(p => [p[0], p[1]]));
-  const out = []; let nivel = null;
-  for (const [t, p] of (price || []).slice().sort(hfOrdenFecha)){
+  const pts = (price || []).slice().sort(hfOrdenFecha), antes = t => t < HF_REPARTOS.euro_desde;
+  let out = [], nivel = null, nivelT = null;
+  for (const [t, p] of pts){
     const gv = g.get(t);
     if (!gv || !p) continue;
     const r = gv / p;
-    if (nivel === null) nivel = r;
-    else if (Math.abs(r / nivel - 1) > HF_REPARTOS.umbral_reparto){ out.push([t, r / nivel]); nivel = r; }
+    if (nivel === null){ nivel = r; nivelT = t; continue; }
+    const salto = r / nivel;
+    if (salto - 1 > HF_REPARTOS.umbral_reparto && hfEsRedenominacion(salto)) out = [[pts[0][0], 1 / salto], ...out, [t, salto]];
+    else if (Math.abs(salto - 1) <= HF_REPARTOS.umbral_reparto && !(antes(nivelT) && !antes(t))) continue;
+    else if (!antes(nivelT)) out.push([t, salto]);   // también una bajada: el ruido sube y baja y así se compensa
+    nivel = r; nivelT = t;                            // reparto, redenominación o ruido de antes del euro: nuevo nivel
   }
   return out;
 }
@@ -1702,7 +1718,10 @@ function hfEventosRepartoCombinados(pares){
     const g = new Set((growth || []).map(p => p[0]));
     const comunes = (price || []).slice().sort(hfOrdenFecha).map(p => p[0]).filter(t => g.has(t));
     if (!comunes.length) continue;
-    out = out.concat(hfEventosReparto(price, growth).filter(e => desde === null || e[0] < desde));
+    const ev = hfEventosReparto(price, growth);
+    // una redenominación que cae donde ya manda la frecuencia fina se va con su pareja (1/cambio al principio)
+    const fuera = ev.filter(([t, s]) => desde !== null && t >= desde && hfEsRedenominacion(s)).map(e => e[1]);
+    out = out.concat(ev.filter(e => (desde === null || e[0] < desde) && !fuera.some(s => Math.abs(e[1] * s - 1) < 1e-9)));
     desde = desde === null ? comunes[0] : (comunes[0] < desde ? comunes[0] : desde);
   }
   return out.sort(hfOrdenFecha);
