@@ -323,3 +323,6 @@ body.hf-dark.hf2-legacy #screen1 > *:not(#hf2Fund), body.hf-dark.hf2-legacy #scr
 /* línea del corte del histórico / datos excluidos (encargo #1536) */
 .hf2corte{ font-size:12px; color:var(--h2-mut); margin:0 0 10px; line-height:1.45; }
 .hf2corte b{ color:var(--h2-ink); font-weight:600; }
+/* las cifras del análisis de fund-analyzer, las mismas que el portal (encargo #1548) */
+.hf2fa{ font-size:12px; color:var(--h2-mut, #6B7790); margin:-4px 4px 12px; line-height:1.5; }
+.hf2fa b{ color:var(--h2-ink, #0B1A33); font-weight:600; }
