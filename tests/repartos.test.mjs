@@ -17,19 +17,25 @@ function sacar(nombre){
 }
 const c0 = H.indexOf("const HF_REPARTOS = ");
 const constante = H.slice(c0, H.indexOf("};", c0) + 2);
-const F = new Function(constante + "\n" + ["hfOrdenFecha", "hfEventosReparto", "hfEventosRepartoCombinados",
+const F = new Function(constante + "\n" + ["hfOrdenFecha", "hfEsRedenominacion", "hfEventosReparto", "hfEventosRepartoCombinados",
   "hfAplicarRepartos", "hfFilasTotal"].map(sacar).join("\n")
   + "\nreturn {HF_REPARTOS, hfEventosReparto, hfEventosRepartoCombinados, hfAplicarRepartos, hfFilasTotal};")();
 const r8 = x => Number(x.toPrecision(8));
 
 let n = 0;
-assert.deepEqual({ umbral_reparto: F.HF_REPARTOS.umbral_reparto }, CASOS.parametros, "umbral distinto del de fund-analyzer"); n++;
+assert.deepEqual(F.HF_REPARTOS, CASOS.parametros, "constantes de la regla distintas de las de fund-analyzer"); n++;
 for (const c of CASOS.casos){
   const ev = F.hfEventosRepartoCombinados(c.pares.map(f => [f.price, f.growth]));
   assert.deepEqual(ev.map(([d, s]) => [d, r8(s)]), c.esperado.eventos, c.id + ": saltos"); n++;
   const serie = F.hfAplicarRepartos(c.pares[0].price, ev);
   assert.deepEqual(serie.map(([d, v]) => [d, r8(v)]), c.esperado.serie, c.id + ": serie"); n++;
 }
+// Antes del euro (#1563): BBVA Ahorro CP sin repartos (serie = VL); Groupama del franco: después del euro, el VL tal cual.
+const bbva = CASOS.casos.find(c => c.id.startsWith("BBVAAhorroCP")).pares[0];
+assert.deepEqual(F.hfEventosReparto(bbva.price, bbva.growth), []); n++;
+const gro = CASOS.casos.find(c => c.id.startsWith("Groupama")).pares[0];
+const tg = new Map(F.hfAplicarRepartos(gro.price, F.hfEventosReparto(gro.price, gro.growth)));
+assert.ok(gro.price.filter(([d]) => d >= "1999-01-01").every(([d, v]) => tg.get(d) === v), "Groupama: tras el euro = VL"); n++;
 // Acumulación: las filas no cambian (ni `vl`). Reparto: value = rentabilidad total y vl = VL puro.
 const mag = CASOS.casos.find(c => c.id.startsWith("Magallanes")).pares[0];
 const filasMag = mag.price.map(([d, v]) => ({ date: d, freq: "daily", value: v }));
