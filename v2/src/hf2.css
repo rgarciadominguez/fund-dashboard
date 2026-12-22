@@ -214,7 +214,8 @@ body.hf-cliente .hf2{ max-width:1560px; }
 
 /* ---- barra de marca: una línea, y botón de tema ---- */
 .modebar{ display:none !important; }
-.hfTop, .hfTop__in, .hfTop > div{ flex-wrap:nowrap !important; }
+/* una línea solo en pantalla ancha; en móvil la barra baja a dos filas y las pestañas quedan a la vista (encargo #1543) */
+@media (min-width:901px){ .hfTop, .hfTop__in, .hfTop > div{ flex-wrap:nowrap !important; } }
 .hfTop__btn{ white-space:nowrap; }
 #hf2Theme span{ margin-right:6px; font-size:13px; }
 @media (max-width:1500px){ .hfTop__back{ display:none !important; } }

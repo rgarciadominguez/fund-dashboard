@@ -1,5 +1,5 @@
 """Construye v2/index.html = base (commit de la capa de datos v2) + capa HF2 (css+js) + ajustes del tema."""
-import sys, pathlib
+import sys, pathlib, re
 here = pathlib.Path(__file__).parent
 s = (here / "base_v2.html").read_text(encoding="utf-8")
 def rep(a, b, n=1):
@@ -14,6 +14,29 @@ rep('''Object.keys(layout).forEach(function(k){ if (/^[xy]axis\\d*$/.test(k) && 
     '''Object.keys(layout).forEach(function(k){ if (/^[xy]axis\\d*$/.test(k) && layout[k] && typeof layout[k]==="object"){ axis(layout[k]); if (k.charAt(0)==="x" && !(Array.isArray(data) && data[0] && data[0].type==="heatmap")) layout[k].showgrid = false; } });''')
 rep("      Plotly[fn] = function(el, data, layout, cfg){ theme(el, data, layout); return orig.call(this, el, data, layout, cfg); };",
     "      Plotly[fn] = function(el, data, layout, cfg){ theme(el, data, layout); return orig.call(this, el, data, layout, Object.assign({}, cfg, { displayModeBar:false })); };")
+# repositorio de fondos: recoge las páginas que ya salieron desde <head> y avisa de la carga (encargo #1543)
+rep("""      const sel = "isin,updated_at,meta,d0:rows->0->>date,d1:rows->-1->>date";
+      const page = async (off) => {
+        const r = await sbFetch(SB_URL + "/rest/v1/funds?select=" + encodeURIComponent(sel) + "&order=isin&limit=200&offset=" + off, {headers: SB_HDR()});
+        if (!r.ok) throw new Error("la nube respondió " + r.status);
+        return r.json();
+      };
+      fdState("cargando");""", """      const pre = manual ? null : window.HFIDX;            // la primera carga recoge lo ya pedido desde <head>
+      const page = async (off) => {
+        const ya = pre && pre.take(off), d0 = ya ? await ya : null;
+        if (Array.isArray(d0)) return d0;
+        const r = await sbFetch(window.HFIDX.url(off), {headers: SB_HDR()});
+        if (!r.ok) throw new Error("la nube respondió " + r.status);
+        return r.json();
+      };
+      fdState("cargando");
+      if (window.HFCarga) HFCarga.on("repo", "Cargando fondos…");""")
+rep("    })().finally(() => { fdIndexLoading = null; });", "    })().finally(() => { fdIndexLoading = null; if (window.HFCarga) HFCarga.off('repo'); });")
+rep("""    const pr = (async () => {
+      let rows;""", """    if (window.HFCarga) HFCarga.on("s:" + isin, "Cargando series…");
+    const pr = (async () => {
+      let rows;""")
+rep("    })().finally(() => fdPending.delete(isin));", "    })().finally(() => { fdPending.delete(isin); if (window.HFCarga) HFCarga.off('s:' + isin); });")
 # lo que el buscador nuevo necesita de los módulos existentes
 rep("  window.mstBuildParsed = mstBuildParsed;\n", "  window.mstBuildParsed = mstBuildParsed;\n  window.mstSearch = mstSearch;\n")
 rep("  window.__fdStore = store;\n", """  window.__fdStore = store;
@@ -150,6 +173,96 @@ rep("""      showStatus("❌ Error: " + (err.message || err));""", """      show
         (err && err.message) || String(err));""")
 import json
 cfg = json.loads((here / "config.json").read_text(encoding="utf-8"))
+
+# ═══ ARRANQUE RÁPIDO Y AVISO DE CARGA (encargo #1543) ═══
+# Medido antes (red lenta, móvil): pantalla en blanco ~13 s (5 librerías bloqueaban el pintado y la petición de fondos
+# solo salía al terminar de ejecutar 1 MB de JS). Ahora: (1) el aviso «Cargando…» sale con la cabecera, antes de las
+# librerías; (2) las 4 peticiones del repositorio salen desde <head> (HFIDX) y fdLoadIndex las recoge; (3) conexión
+# anticipada a Supabase. La URL y la clave se leen de la capa de datos (un solo sitio).
+SB_URL = re.search(r'const SB_URL\s*=\s*"([^"]+)"', s).group(1)
+SB_KEY = re.search(r'const SB_KEY\s*=\s*"([^"]+)"', s).group(1)
+CARGA_HEAD = """<link rel="preconnect" href="__SB_URL__" crossorigin>
+<link rel="preconnect" href="__CAT_URL__" crossorigin>
+<style id="hfCargaCss">
+#hfCarga{display:none;position:fixed;left:50%;top:76px;transform:translateX(-50%);z-index:4900;box-sizing:border-box;width:max-content;max-width:min(92vw,460px);align-items:center;gap:12px;padding:11px 16px;border-radius:12px;background:#0C1726;color:#fff;box-shadow:0 8px 28px rgba(12,23,38,.3);font:500 14px/1.35 'Instrument Sans',Arial,sans-serif}
+html.hfCargando #hfCarga{display:flex}
+html.hfEmbed #hfCarga{top:10px}
+#hfCarga .hfsp{width:18px;height:18px;flex:none;border:2.5px solid rgba(255,255,255,.28);border-top-color:#fff;border-radius:50%;animation:hfspin .8s linear infinite}
+#hfCarga .hfcx{min-width:0}
+#hfCarga small{display:none;margin-top:2px;font-weight:400;font-size:12.5px;opacity:.82}
+#hfCarga.lento small{display:block}
+#hfCarga button{display:none;flex:none;font:600 13px 'Instrument Sans',Arial,sans-serif;padding:6px 12px;border-radius:8px;border:1px solid rgba(255,255,255,.55);background:transparent;color:#fff;cursor:pointer}
+#hfCarga.muy.rec #hfCargaR, #hfCarga.err #hfCargaR, #hfCarga.err #hfCargaX{display:inline-block}
+#hfCarga.err{background:#7A1F16}
+#hfCarga.err .hfsp{display:none}
+#hfCarga.err small{display:none}
+@keyframes hfspin{to{transform:rotate(360deg)}}
+@media (max-width:900px){#hfCarga{top:auto;bottom:18px}}
+@media (prefers-reduced-motion:reduce){#hfCarga .hfsp{animation-duration:2.4s}}
+</style>
+<script id="hfCargaIdx">
+(function(){
+  /* repositorio de fondos: las 4 páginas salen YA, sin esperar al resto de la página (fdLoadIndex las recoge) */
+  var U = "__SB_URL__", K = "__SB_KEY__"; /* filtro-secretos: ignorar (clave anon pública de Supabase, igual que SB_KEY) */
+  var SEL = "isin,updated_at,meta,d0:rows->0->>date,d1:rows->-1->>date";
+  var I = window.HFIDX = { url: function(off){ return U + "/rest/v1/funds?select=" + encodeURIComponent(SEL) + "&order=isin&limit=200&offset=" + off; }, pre: null };
+  try{
+    I.pre = [0, 1, 2, 3].map(function(k){
+      return fetch(I.url(k * 200), { headers: { apikey: K, Authorization: "Bearer " + K } })
+        .then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; });
+    });
+  }catch(_){ I.pre = null; }
+  I.take = function(off){ var k = off / 200, p = I.pre && I.pre[k]; if (I.pre && p) I.pre[k] = null; return p || null; };
+
+  /* aviso de carga: HFCarga.on(clave, texto) / off(clave) / error(texto, reintentar) */
+  var act = {}, orden = [], err = null, t1 = 0, t2 = 0, de = document.documentElement;
+  function $(i){ return document.getElementById(i); }
+  function pintar(){
+    var c = $("hfCarga"); if (!c) return;
+    var n = orden.length, k = orden[n - 1];
+    de.classList[(n || err) ? "add" : "remove"]("hfCargando");
+    var T = $("hfCargaT"), S = $("hfCargaS");
+    if (err){ T.textContent = err.texto; c.classList.add("err"); c.classList.remove("lento", "muy"); return; }
+    c.classList.remove("err");
+    if (n) T.textContent = act[k];
+    S.textContent = c.classList.contains("muy") ? "Está tardando más de lo normal; comprueba tu conexión." : "Esto puede tardar unos segundos.";
+    c.classList[act.repo ? "add" : "remove"]("rec");
+  }
+  function relojes(){
+    var c = $("hfCarga");
+    if (!orden.length){ clearTimeout(t1); clearTimeout(t2); t1 = t2 = 0; if (c) c.classList.remove("lento", "muy"); return; }
+    if (t1) return;
+    t1 = setTimeout(function(){ var c = $("hfCarga"); if (c && orden.length) c.classList.add("lento"); pintar(); }, 4000);
+    t2 = setTimeout(function(){ var c = $("hfCarga"); if (c && orden.length) c.classList.add("muy"); pintar(); }, 20000);
+  }
+  window.HFCarga = {
+    on: function(k, t){ if (!(k in act)) orden.push(k); act[k] = t; relojes(); pintar(); },
+    off: function(k){ if (k in act){ delete act[k]; orden.splice(orden.indexOf(k), 1); } relojes(); pintar(); },
+    error: function(texto, reintentar){ err = { texto: texto, reintentar: reintentar || null }; var b = $("hfCargaR"); if (b) b.textContent = reintentar ? "Reintentar" : "Recargar"; pintar(); },
+    cerrar: function(){ err = null; var b = $("hfCargaR"); if (b) b.textContent = "Recargar"; pintar(); },
+    accion: function(){ var f = err && err.reintentar; if (!f){ location.reload(); return; } this.cerrar(); try{ f(); }catch(_){ } },
+    pintar: pintar
+  };
+  HFCarga.on("repo", "Cargando fondos…");
+})();
+</script>
+"""
+CARGA_HEAD = CARGA_HEAD.replace("__SB_URL__", SB_URL).replace("__SB_KEY__", SB_KEY).replace("__CAT_URL__", cfg["catalog_url"])
+rep('<link rel="preconnect" href="https://fonts.googleapis.com">\n', CARGA_HEAD + '<link rel="preconnect" href="https://fonts.googleapis.com">\n')
+# aviso en el cuerpo (sale con la cabecera) y las librerías, que antes bloqueaban el pintado desde <head>, después de él
+LIBS = """<script src="https://cdn.plot.ly/plotly-2.30.0.min.js"></script><style id="plotly.js-style-global"></style>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<!-- PDF deliverables: jsPDF + jspdf-autotable (legacy: html2canvas se mantiene por compatibilidad) -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+"""
+rep(LIBS, "")
+rep('<div id="fdDataMsg" role="alert" style="display:none"></div>\n', '<div id="fdDataMsg" role="alert" style="display:none"></div>\n' + LIBS)
+rep("<body>\n<!-- HORFIN: barra superior", """<body>
+<div id="hfCarga" role="status" aria-live="polite"><span class="hfsp" aria-hidden="true"></span><div class="hfcx"><span id="hfCargaT">Cargando fondos…</span><small id="hfCargaS">Esto puede tardar unos segundos.</small></div><button type="button" id="hfCargaR" onclick="HFCarga.accion()">Recargar</button><button type="button" id="hfCargaX" onclick="HFCarga.cerrar()">Cerrar</button></div>
+<script>HFCarga.pintar();</script>
+<!-- HORFIN: barra superior""")
 css = (here / "hf2.css").read_text(encoding="utf-8")
 # análisis guardados (Comparación y Backtest): también el estado de los índices de referencia
 rep("        hiddenIsins: (window.HF && HF.hiddenIsins) ? HF.hiddenIsins() : []\n", "        hiddenIsins: (window.HF && HF.hiddenIsins) ? HF.hiddenIsins() : [],\n        hf2Idx: window.HF2I ? HF2I.exportState() : null\n")
@@ -186,5 +299,11 @@ rep('n+" fondos. Las series se actualizan solas cada noche en el servidor."',
     'n+" fondos. Lo nuevo de cada serie se pide a Morningstar al abrir el fondo."')
 js = "\n".join((here / f).read_text(encoding="utf-8") for f in ("hf2.js", "hf2-pick.js", "hf2-idx.js", "hf2-bt.js", "hf2-cola.js"))
 js = js.replace("__CAT_URL__", cfg["catalog_url"]).replace("__CAT_KEY__", cfg["catalog_anon_key"])
-rep("</body>", "<style id=\"hf2-css\">\n" + css + "\n</style>\n<script id=\"hf2-layer\">\n" + js + "\n</script>\n</body>")
+# CSS en <head>, antes del primer pintado: con la cabecera ya visible (aviso de carga, #1543) un estilo al final del documento
+# dejaba un instante la cabecera sin estilo. Mismo orden relativo que antes (hf-skin, hf2-css); el JS sigue al final.
+skin = re.search(r'<style id="hf-skin">.*?</style>\n?', s, re.S)
+assert skin, "no encuentro hf-skin"
+rep(skin.group(0), "")
+rep("</head>", skin.group(0) + '<style id="hf2-css">\n' + css + "\n</style>\n</head>")
+rep("</body>", '<script id="hf2-layer">\n' + js + "\n</script>\n</body>")
 out = pathlib.Path(sys.argv[1]); out.write_text(s, encoding="utf-8"); print("ok", len(s))

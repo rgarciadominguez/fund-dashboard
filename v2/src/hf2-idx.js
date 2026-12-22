@@ -140,9 +140,12 @@
     if (CACHE[key]) return CACHE[key];
     var miss = c.filter(function(x){ return !rowsOf(x.k); });
     if (miss.length){
-      if (miss.some(function(x){ return !exists(x.k); })) return [];
+      if (miss.some(function(x){ return !exists(x.k) || x.k in FAILED; })) return [];   // sin serie, o la descarga falló (se avisa y se puede reintentar)
       miss.forEach(function(x){ if (x.k in LOADING) return; LOADING[x.k] = 1;
-        Promise.resolve(window.__fdEnsureSeries ? window.__fdEnsureSeries(x.k) : null).catch(function(e){ console.warn("[índice]", e); }).then(function(){ delete LOADING[x.k]; bump(); }); });
+        Promise.resolve(window.__fdEnsureSeries ? window.__fdEnsureSeries(x.k) : null).catch(function(e){
+          console.warn("[índice]", e); FAILED[x.k] = 1;
+          if (window.HFCarga) HFCarga.error("No se ha podido cargar la serie del índice de referencia.", function(){ delete FAILED[x.k]; bump(); });
+        }).then(function(){ delete LOADING[x.k]; bump(); }); });
       return null;
     }
     var out;
@@ -158,7 +161,7 @@
     }
     CACHE[key] = out; return out;
   }
-  var LOADING = {};
+  var LOADING = {}, FAILED = {};
   /* serie de un fondo frente a su índice en el tramo en que existen los dos */
   function excess(fp, ip){
     if (!fp || !ip || fp.length < 2 || ip.length < 2) return null;
