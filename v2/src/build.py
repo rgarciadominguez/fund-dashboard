@@ -202,7 +202,7 @@ html.hfEmbed #hfCarga{top:10px}
 <script id="hfCargaIdx">
 (function(){
   /* repositorio de fondos: las 4 páginas salen YA, sin esperar al resto de la página (fdLoadIndex las recoge) */
-  var U = "__SB_URL__", K = "__SB_KEY__";
+  var U = "__SB_URL__", K = "__SB_KEY__"; /* filtro-secretos: ignorar (clave anon pública de Supabase, igual que SB_KEY) */
   var SEL = "isin,updated_at,meta,d0:rows->0->>date,d1:rows->-1->>date";
   var I = window.HFIDX = { url: function(off){ return U + "/rest/v1/funds?select=" + encodeURIComponent(SEL) + "&order=isin&limit=200&offset=" + off; }, pre: null };
   try{

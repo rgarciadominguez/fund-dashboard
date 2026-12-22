@@ -25,7 +25,7 @@ html.hfEmbed #hfCarga{top:10px}
 <script id="hfCargaIdx">
 (function(){
   /* repositorio de fondos: las 4 páginas salen YA, sin esperar al resto de la página (fdLoadIndex las recoge) */
-  var U = "https://dcnvdaaexyuhqvyrrkob.supabase.co", K = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRjbnZkYWFleHl1aHF2eXJya29iIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQxOTQ1MDUsImV4cCI6MjA4OTc3MDUwNX0.MXp-zIRWIMfKfprSbzvIe3Z52o4swdNW2RK77SZHL-o";
+  var U = "https://dcnvdaaexyuhqvyrrkob.supabase.co", K = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRjbnZkYWFleHl1aHF2eXJya29iIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQxOTQ1MDUsImV4cCI6MjA4OTc3MDUwNX0.MXp-zIRWIMfKfprSbzvIe3Z52o4swdNW2RK77SZHL-o"; /* filtro-secretos: ignorar (clave anon pública de Supabase, igual que SB_KEY) */
   var SEL = "isin,updated_at,meta,d0:rows->0->>date,d1:rows->-1->>date";
   var I = window.HFIDX = { url: function(off){ return U + "/rest/v1/funds?select=" + encodeURIComponent(SEL) + "&order=isin&limit=200&offset=" + off; }, pre: null };
   try{
@@ -14262,7 +14262,7 @@ async function mstDoSearch(){
 
   // ── Supabase Cloud Sync (auto-save / auto-load) ──
   const SB_URL  = "https://dcnvdaaexyuhqvyrrkob.supabase.co";
-  const SB_KEY  = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRjbnZkYWFleHl1aHF2eXJya29iIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQxOTQ1MDUsImV4cCI6MjA4OTc3MDUwNX0.MXp-zIRWIMfKfprSbzvIe3Z52o4swdNW2RK77SZHL-o";
+  const SB_KEY  = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRjbnZkYWFleHl1aHF2eXJya29iIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQxOTQ1MDUsImV4cCI6MjA4OTc3MDUwNX0.MXp-zIRWIMfKfprSbzvIe3Z52o4swdNW2RK77SZHL-o"; // filtro-secretos: ignorar (clave anon pública de Supabase, va en el navegador por diseño)
   const SB_HDR  = () => ({"apikey":SB_KEY,"Authorization":"Bearer "+SB_KEY,"Content-Type":"application/json","Prefer":"resolution=merge-duplicates"});
   let   sbSaveTimer = null;
   let   sbSaving    = false;
@@ -14674,7 +14674,7 @@ async function mstDoSearch(){
   const LS_KEY = 'fundDashboard.savedAnalyses.v1';
   const ANALYSIS_TYPE = 'comparacion';
   const SUPA_URL_BASE = 'https://dcnvdaaexyuhqvyrrkob.supabase.co';
-  const SUPA_KEY_FALLBACK = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRjbnZkYWFleHl1aHF2eXJya29iIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQxOTQ1MDUsImV4cCI6MjA4OTc3MDUwNX0.MXp-zIRWIMfKfprSbzvIe3Z52o4swdNW2RK77SZHL-o';
+  const SUPA_KEY_FALLBACK = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRjbnZkYWFleHl1aHF2eXJya29iIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQxOTQ1MDUsImV4cCI6MjA4OTc3MDUwNX0.MXp-zIRWIMfKfprSbzvIe3Z52o4swdNW2RK77SZHL-o'; // filtro-secretos: ignorar (clave anon pública de Supabase, va en el navegador por diseño)
 
   function supaUrl(path){ return (window.SB_URL || SUPA_URL_BASE) + path; }
   function supaHeaders(extra){
@@ -15184,7 +15184,7 @@ async function mstDoSearch(){
   const LS_KEY = 'fundDashboard.savedAnalyses.backtest.v1';
   const ANALYSIS_TYPE = 'backtest';
   const SUPA_URL_BASE = 'https://dcnvdaaexyuhqvyrrkob.supabase.co';
-  const SUPA_KEY_FALLBACK = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRjbnZkYWFleHl1aHF2eXJya29iIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQxOTQ1MDUsImV4cCI6MjA4OTc3MDUwNX0.MXp-zIRWIMfKfprSbzvIe3Z52o4swdNW2RK77SZHL-o';
+  const SUPA_KEY_FALLBACK = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRjbnZkYWFleHl1aHF2eXJya29iIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQxOTQ1MDUsImV4cCI6MjA4OTc3MDUwNX0.MXp-zIRWIMfKfprSbzvIe3Z52o4swdNW2RK77SZHL-o'; // filtro-secretos: ignorar (clave anon pública de Supabase, va en el navegador por diseño)
 
   function supaUrl(path){ return (window.SB_URL || SUPA_URL_BASE) + path; }
   function supaHeaders(extra){
