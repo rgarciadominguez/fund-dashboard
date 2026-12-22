@@ -94,6 +94,24 @@ f = fondo(); delete f.meta.currency; marcas = [];
 e = await C.hfColaAlDia("ES0000000001", f, { hoy: "2026-12-21", bajar: bajar(price.map(([d, v]) => [d, v * 0.877]), []), guardarMeta });
 eq([e.estado, f.rows.length, marcas], ["guardada_sin_actualizar", 40, []], "sin divisa y en EUR no cuadra: sin marca");
 
+
+// 7b) encargo #1582: la ficha dice USD pero la serie guardada está en EUR (altas de fund-analyzer): se prueba USD, no
+// cuadra, se prueba EUR y cuadra → se añade sin marcar el fondo. Si tampoco cuadra en EUR, marcado.
+f = fondo(); f.meta.currency = "USD"; marcas = []; let pedidas = [];
+e = await C.hfColaAlDia("IE0000000001", f, { hoy: "2026-12-21", guardarMeta,
+  bajar: async (tipo, i, cur) => { pedidas.push(tipo + ":" + cur); return tipo === "price" ? (cur === "USD" ? price.map(([d, v]) => [d, v * 1.07]) : price) : []; } });
+eq([e.estado, f.rows.length, marcas], ["actualizada", 50, []], "USD en la ficha, EUR en la base: cuadra en EUR");
+eq(pedidas, ["price:USD", "growth:USD", "price:EUR", "growth:EUR"], "primero la divisa de la ficha, después EUR");
+f = fondo(); f.meta.currency = "USD"; marcas = [];
+e = await C.hfColaAlDia("IE0000000001", f, { hoy: "2026-12-21", guardarMeta, bajar: bajar(price.map(([d, v]) => [d, v * 0.877]), []) });
+eq([e.estado, marcas.length], ["no_cuadra", 1], "ni en USD ni en EUR: marcado");
+ok(/^EUR: /.test(e.motivo), e.motivo);
+
+// Morningstar sin datos recientes (índices de referencia, fondos parados): lo guardado con su fecha, SIN marcar
+f = fondo(); marcas = [];
+e = await C.hfColaAlDia("IDX_X", f, { hoy: "2026-12-21", guardarMeta, bajar: bajar([], []) });
+eq([e.estado, e.hasta, marcas], ["guardada_sin_actualizar", "2026-12-10", []], "sin datos recientes: sin marca");
+
 // divisa de la ficha como la guarda el dashboard (mismos casos que funddash_refresh.norm_ccy)
 eq(["Euro", "EuroHedge", "EUR", "USD Hedged", "usd", "", "n.a."].map(c => C.divisaIso({ currency: c })),
    ["EUR", "EUR", "EUR", "USD", "USD", null, null], "etiquetas de divisa");
@@ -101,6 +119,14 @@ eq(["Euro", "EuroHedge", "EUR", "USD Hedged", "usd", "", "n.a."].map(c => C.divi
 // 8) el v2 construido lleva la cola enganchada a la apertura de un fondo y ya no promete el refresco nocturno
 const H = fs.readFileSync(new URL("../v2/index.html", import.meta.url), "utf8");
 ok(H.includes("window.hfColaAlDia(isin, f, {guardarMeta"), "enganchada en fdEnsureSeries");
+// encargo #1582: se pinta con lo guardado ANTES de pedir la cola (segundo plano) y la acción abierta se repinta sola
+const ens = H.slice(H.indexOf("function fdEnsureSeries"), H.indexOf("window.__fdEnsureSeries = fdEnsureSeries"));
+ok(ens.indexOf("dpSyncToDatapack();") >= 0 && ens.indexOf("dpSyncToDatapack();") < ens.indexOf("fdColaEnSegundoPlano(isin"), "pinta antes de la cola");
+ok(!/await\s+window\.hfColaAlDia/.test(ens) && !/await\s+fdColaEnSegundoPlano/.test(ens), "la carga no espera a Morningstar");
+ok(H.includes("window.__hfColaPendientes().then"), "repintado de la acción cuando llega la cola");
+ok(/async function fdSaveDirty\(\)\{\s*let n = 0, err = 0;\s*if \(window\.HF_EMBED\) return \{n, err\};/.test(H), "incrustado: no intenta guardar en la nube");
+ok(/window\.__fdSaveMeta = async function\(isin, field, value\)\{\s*if \(window\.HF_EMBED\) return false;/.test(H), "incrustado: no marca la ficha");
+ok(!/serie guardada hasta el " \+ fdFmt\(est\.hasta\) \+ " \(/.test(H) && H.includes('": serie hasta el " + fdFmt(est.hasta) + "."'), "aviso en llano, sin motivo técnico");
 ok(H.includes("root.hfColaAlDia = hfColaAlDia"), "hf2-cola.js dentro del v2");
 ok(H.includes('bar.dataset.serie = "1"'), "el aviso va a la franja de avisos (visible incrustado)");
 ok(/html\.hfEmbed header\.hfTop/.test(H) && !/html\.hfEmbed[^{]*#fdDataMsg/.test(H), "la franja de avisos no se oculta incrustado");

@@ -14367,6 +14367,37 @@ async function mstDoSearch(){
     return fdIndexLoading;
   }
   const fdPending = new Map();
+  const fdColas = new Map();   // isin -> promesa de la cola de Morningstar (segundo plano, encargo #1582)
+  function fdColaEnSegundoPlano(isin, f, nombre, rows){
+    const pr = (async () => {
+      let est;
+      try{ est = await window.hfColaAlDia(isin, f, {guardarMeta: (i, k, v) => window.__fdSaveMeta(i, k, v)}); }
+      catch(e){ est = {estado: "guardada_sin_actualizar", hasta: String(rows[rows.length - 1].date).slice(0, 10), motivo: (e && e.message) || "error"}; }
+      (window.__hfSerieEstado = window.__hfSerieEstado || {})[isin] = est;
+      if (est.estado === "actualizada"){
+        f.updatedAt = Date.now();
+        dpSyncToDatapack();                       // guarda (fuera del modo incrustado) y deja la serie completa en memoria
+      }
+      const aviso = (est.estado === "guardada_sin_actualizar" || est.estado === "no_cuadra") && est.hasta
+        ? nombre + ": serie hasta el " + fdFmt(est.hasta) + "." : "";
+      const bar = $("fdDataMsg");
+      if (bar && aviso){
+        const ya = bar.dataset.serie ? bar.textContent.split(" · ").filter(x => x && x.indexOf(nombre + ":") !== 0) : [];
+        bar.textContent = ya.concat([aviso]).join(" · "); bar.dataset.serie = "1";
+        bar.style.background = "#FFF4DB"; bar.style.color = "#6B4A00"; bar.style.display = "flex";
+      }
+      try{ window.dispatchEvent(new CustomEvent("hf:serie-al-dia", {detail: {isin, estado: est}})); }catch(_){ }
+      return est;
+    })();
+    fdColas.set(isin, pr);
+    return pr;
+  }
+  // ¿Ha llegado algo nuevo de Morningstar para lo abierto? Espera las colas en curso y dice cuántas añadieron días.
+  window.__hfColaPendientes = async function(){
+    const ps = Array.from(fdColas.values()); fdColas.clear();
+    const rs = await Promise.allSettled(ps);
+    return rs.filter(r => r.status === "fulfilled" && r.value && r.value.estado === "actualizada").length;
+  };
   function fdEnsureSeries(isin){
     if (!fdIsLazy(isin)) return Promise.resolve();
     if (fdPending.has(isin)) return fdPending.get(isin);
@@ -14386,20 +14417,8 @@ async function mstDoSearch(){
       const f = store[isin] || (store[isin] = {meta: {}, rows: [], updatedAt: Date.now()});
       f.rows = rows; f.updatedAt = Date.now();
       fdSigMap().set(isin, fdSig(isin));
-      if (window.hfColaAlDia){
-        let est;
-        try{ est = await window.hfColaAlDia(isin, f, {guardarMeta: (i, k, v) => window.__fdSaveMeta(i, k, v)}); }
-        catch(e){ est = {estado: "guardada_sin_actualizar", hasta: String(rows[rows.length - 1].date).slice(0, 10), motivo: (e && e.message) || "error"}; }
-        (window.__hfSerieEstado = window.__hfSerieEstado || {})[isin] = est;
-        if (est.estado === "actualizada"){ f.updatedAt = Date.now(); try{ await fdSaveDirty(); }catch(_){ } }
-        // aviso en la franja de avisos (visible también incrustado en la ficha del portal, donde la barra de arriba no sale)
-        const aviso = est.estado === "guardada_sin_actualizar" ? nombre + ": serie guardada hasta el " + fdFmt(est.hasta) + " (" + est.motivo + ")."
-          : est.estado === "no_cuadra" ? nombre + ": lo nuevo de Morningstar no cuadra con lo guardado; se enseña hasta el " + fdFmt(est.hasta) + " (" + est.motivo + ")." : "";
-        const bar = $("fdDataMsg");
-        if (bar && aviso){ bar.textContent = aviso; bar.dataset.serie = "1"; bar.style.background = "#FFF4DB"; bar.style.color = "#6B4A00"; bar.style.display = "flex"; }
-        else if (bar && bar.dataset.serie){ delete bar.dataset.serie; bar.style.background = bar.style.color = ""; bar.style.display = "none"; }
-      }
       dpSyncToDatapack();
+      if (window.hfColaAlDia) fdColaEnSegundoPlano(isin, f, nombre, rows);
     })().finally(() => { fdPending.delete(isin); if (window.HFCarga) HFCarga.off('s:' + isin); });
     fdPending.set(isin, pr);
     return pr;
@@ -14425,6 +14444,7 @@ async function mstDoSearch(){
   window.__fdEnsure = fdEnsureSeries;   // serie de un fondo del repositorio bajo demanda (libre de riesgo del Sharpe, encargo #1548)
   // escribe UN campo de la ficha (meta) de un fondo: lee la ficha de la nube, añade el campo y la devuelve; la serie no se toca
   window.__fdSaveMeta = async function(isin, field, value){
+    if (window.HF_EMBED) return false;   // incrustado: solo lectura (encargo #1582)
     const filtro = "/rest/v1/funds?isin=eq." + encodeURIComponent(isin);
     const r0 = await sbFetch(SB_URL + filtro.replace("?", "?select=meta&"), {headers: SB_HDR()});
     if (!r0.ok) throw new Error("la nube respondió " + r0.status);
@@ -14459,6 +14479,7 @@ async function mstDoSearch(){
   // Guarda SOLO los fondos cuya ficha o serie ha cambiado desde que se cargaron.
   async function fdSaveDirty(){
     let n = 0, err = 0;
+    if (window.HF_EMBED) return {n, err};
     for (const isin of Object.keys(store)){
       const f = store[isin]; if (!f) continue;
       const sig = fdSig(isin), base = fdSigMap().get(isin);
@@ -17701,11 +17722,18 @@ body.pdfExporting .pdfPairCard .pill {
       );
       log("datapack listo (" + window.DATAPACK.funds.length + " fondos), ejecutando acción");
 
-      let result;
-      if (action === "fund") result = await actionFund(isins);
-      else if (action === "compare") result = await actionCompare(isins);
-      else if (action === "backtest") result = await actionBacktest(isins, weights);
-      else throw new Error("action desconocido: "+action);
+      const correr = async () => {
+        if (action === "fund") return actionFund(isins);
+        if (action === "compare") return actionCompare(isins);
+        if (action === "backtest") return actionBacktest(isins, weights);
+        throw new Error("action desconocido: "+action);
+      };
+      let result = await correr();
+      if (window.__hfColaPendientes) window.__hfColaPendientes().then(async (n) => {
+        if (!n) return;
+        log("cola de Morningstar: " + n + " fondo(s) con días nuevos, se repinta");
+        try{ await correr(); }catch(e){ console.warn("[autoFlow] repintado tras la cola", e); }
+      });
 
       // Wait for render to settle (Plotly + DOM)
       showStatus("Esperando render…");
@@ -19857,15 +19885,25 @@ body.pdfExporting .pdfPairCard .pill {
     var marca = meta[CLAVE_ESTADO] || {};
     var res = { estado: "guardada", hasta: hasta, motivo: marca.cuadra === false ? (marca.motivo || "") : "" };
     if (!hfColaVieja(rows, hoy)) return res;
-    // divisa: la de la ficha; sin ella, EUR (como funddash_refresh.candidate_currencies) y la guarda dice si cuadra
+    // divisa (como funddash_refresh.candidate_currencies): la de la ficha y, si no cuadra, EUR. La serie guardada no
+    // siempre está en la divisa de la ficha: las altas de fund-analyzer (build_rows_daily) se guardan en EUR aunque la
+    // clase sea USD (encargo #1582: en 137 clases USD la cola salía «no cuadra» por pedirla en USD).
     var cur = divisaIso(meta), supuesta = !cur;
-    if (supuesta) cur = "EUR";
-    var bajarFn = opts.bajar || bajar, desde = restarDias(hasta, HF_COLA.solape_dias), price, growth = [];
-    try { price = await bajarFn("price", isin, cur, desde, hoy); }
-    catch (e) { return { estado: "guardada_sin_actualizar", hasta: hasta, motivo: "Morningstar no contesta (" + ((e && e.message) || "sin conexión") + ")" }; }
-    try { growth = await bajarFn("growth", isin, cur, desde, hoy); }
-    catch (e) { return { estado: "guardada_sin_actualizar", hasta: hasta, motivo: "Morningstar no contesta la serie con repartos (" + ((e && e.message) || "sin conexión") + ")" }; }
-    var d = hfColaDecidir(rows, price, growth);
+    var monedas = cur && cur !== "EUR" ? [cur, "EUR"] : ["EUR"];
+    var bajarFn = opts.bajar || bajar, desde = restarDias(hasta, HF_COLA.solape_dias), d = null, vacias = 0;
+    for (var k = 0; k < monedas.length; k++) {
+      var price, growth = [];
+      try { price = await bajarFn("price", isin, monedas[k], desde, hoy); }
+      catch (e) { return { estado: "guardada_sin_actualizar", hasta: hasta, motivo: "Morningstar no contesta (" + ((e && e.message) || "sin conexión") + ")" }; }
+      try { growth = await bajarFn("growth", isin, monedas[k], desde, hoy); }
+      catch (e) { return { estado: "guardada_sin_actualizar", hasta: hasta, motivo: "Morningstar no contesta la serie con repartos (" + ((e && e.message) || "sin conexión") + ")" }; }
+      if (!price || !price.length) { vacias++; d = { estado: "no_cuadra", filas: [], motivo: "Morningstar no devolvió datos del tramo reciente" }; continue; }
+      d = hfColaDecidir(rows, price, growth);
+      if (d.estado !== "no_cuadra") break;
+      if (monedas.length > 1) d.motivo = monedas[k] + ": " + d.motivo;
+    }
+    // Morningstar sin nada reciente (índices, fondos parados): no es que no cuadre; lo guardado con su fecha y sin marca
+    if (vacias === monedas.length) return { estado: "guardada_sin_actualizar", hasta: hasta, motivo: "Morningstar no tiene datos recientes" };
     if (d.estado === "no_cuadra" && supuesta)                  // la divisa era una suposición: no se marca el fondo
       return { estado: "guardada_sin_actualizar", hasta: hasta, motivo: "la ficha no dice la divisa y en EUR no cuadra (" + d.motivo + ")" };
     if (d.estado === "no_cuadra") {
