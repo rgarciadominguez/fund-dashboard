@@ -271,6 +271,9 @@ rep("    const settings = data.settings || {};\n\n    if (!window.DATAPACK || !w
 # SERIE AL DÍA AL PEDIRLA (encargo #1537): sin refresco diario del catálogo; al abrir un fondo con el último dato de
 # hace más de 3 días se pide a Morningstar solo lo nuevo (hf2-cola.js, la misma guarda que fund-analyzer y la ficha)
 # y lo que pasa se guarda en la base. Si Morningstar no contesta, lo guardado con su fecha; si no cuadra, marcado.
+# AL INSTANTE (encargo #1582): se pinta YA con lo guardado y la cola va DESPUÉS, en segundo plano; cuando llega algo
+# nuevo, la acción abierta (ficha, comparación o backtest) se repinta sola (__hfColaPendientes en el autoFlow).
+# El único aviso es el que sirve a Rafa, junto al fondo y en llano: «<fondo>: serie hasta el dd/mm/aaaa.»
 rep("""      const f = store[isin] || (store[isin] = {meta: {}, rows: [], updatedAt: Date.now()});
       f.rows = rows; f.updatedAt = Date.now();
       fdSigMap().set(isin, fdSig(isin));
@@ -278,20 +281,71 @@ rep("""      const f = store[isin] || (store[isin] = {meta: {}, rows: [], update
 """, """      const f = store[isin] || (store[isin] = {meta: {}, rows: [], updatedAt: Date.now()});
       f.rows = rows; f.updatedAt = Date.now();
       fdSigMap().set(isin, fdSig(isin));
-      if (window.hfColaAlDia){
-        let est;
-        try{ est = await window.hfColaAlDia(isin, f, {guardarMeta: (i, k, v) => window.__fdSaveMeta(i, k, v)}); }
-        catch(e){ est = {estado: "guardada_sin_actualizar", hasta: String(rows[rows.length - 1].date).slice(0, 10), motivo: (e && e.message) || "error"}; }
-        (window.__hfSerieEstado = window.__hfSerieEstado || {})[isin] = est;
-        if (est.estado === "actualizada"){ f.updatedAt = Date.now(); try{ await fdSaveDirty(); }catch(_){ } }
-        // aviso en la franja de avisos (visible también incrustado en la ficha del portal, donde la barra de arriba no sale)
-        const aviso = est.estado === "guardada_sin_actualizar" ? nombre + ": serie guardada hasta el " + fdFmt(est.hasta) + " (" + est.motivo + ")."
-          : est.estado === "no_cuadra" ? nombre + ": lo nuevo de Morningstar no cuadra con lo guardado; se enseña hasta el " + fdFmt(est.hasta) + " (" + est.motivo + ")." : "";
-        const bar = $("fdDataMsg");
-        if (bar && aviso){ bar.textContent = aviso; bar.dataset.serie = "1"; bar.style.background = "#FFF4DB"; bar.style.color = "#6B4A00"; bar.style.display = "flex"; }
-        else if (bar && bar.dataset.serie){ delete bar.dataset.serie; bar.style.background = bar.style.color = ""; bar.style.display = "none"; }
-      }
       dpSyncToDatapack();
+      if (window.hfColaAlDia) fdColaEnSegundoPlano(isin, f, nombre, rows);
+""")
+rep("""  const fdPending = new Map();
+  function fdEnsureSeries(isin){""", """  const fdPending = new Map();
+  const fdColas = new Map();   // isin -> promesa de la cola de Morningstar (segundo plano, encargo #1582)
+  function fdColaEnSegundoPlano(isin, f, nombre, rows){
+    const pr = (async () => {
+      let est;
+      try{ est = await window.hfColaAlDia(isin, f, {guardarMeta: (i, k, v) => window.__fdSaveMeta(i, k, v)}); }
+      catch(e){ est = {estado: "guardada_sin_actualizar", hasta: String(rows[rows.length - 1].date).slice(0, 10), motivo: (e && e.message) || "error"}; }
+      (window.__hfSerieEstado = window.__hfSerieEstado || {})[isin] = est;
+      if (est.estado === "actualizada"){
+        f.updatedAt = Date.now();
+        dpSyncToDatapack();                       // guarda (fuera del modo incrustado) y deja la serie completa en memoria
+      }
+      const aviso = (est.estado === "guardada_sin_actualizar" || est.estado === "no_cuadra") && est.hasta
+        ? nombre + ": serie hasta el " + fdFmt(est.hasta) + "." : "";
+      const bar = $("fdDataMsg");
+      if (bar && aviso){
+        const ya = bar.dataset.serie ? bar.textContent.split(" · ").filter(x => x && x.indexOf(nombre + ":") !== 0) : [];
+        bar.textContent = ya.concat([aviso]).join(" · "); bar.dataset.serie = "1";
+        bar.style.background = "#FFF4DB"; bar.style.color = "#6B4A00"; bar.style.display = "flex";
+      }
+      try{ window.dispatchEvent(new CustomEvent("hf:serie-al-dia", {detail: {isin, estado: est}})); }catch(_){ }
+      return est;
+    })();
+    fdColas.set(isin, pr);
+    return pr;
+  }
+  // ¿Ha llegado algo nuevo de Morningstar para lo abierto? Espera las colas en curso y dice cuántas añadieron días.
+  window.__hfColaPendientes = async function(){
+    const ps = Array.from(fdColas.values()); fdColas.clear();
+    const rs = await Promise.allSettled(ps);
+    return rs.filter(r => r.status === "fulfilled" && r.value && r.value.estado === "actualizada").length;
+  };
+  function fdEnsureSeries(isin){""")
+# INCRUSTADO = SOLO LECTURA (encargo #1582): no se intenta guardar nada en la nube; antes lo intentaba, el bloqueo
+# del modo incrustado lo rechazaba y salía «No se han podido guardar 1 fondo(s) en la nube» en la comparación del portal.
+rep("""  async function fdSaveDirty(){
+    let n = 0, err = 0;""", """  async function fdSaveDirty(){
+    let n = 0, err = 0;
+    if (window.HF_EMBED) return {n, err};""")
+rep("""  window.__fdSaveMeta = async function(isin, field, value){
+""", """  window.__fdSaveMeta = async function(isin, field, value){
+    if (window.HF_EMBED) return false;   // incrustado: solo lectura (encargo #1582)
+""")
+# la acción abierta se repinta sola cuando la cola trae días nuevos (una vez; la segunda pasada ya no pide nada)
+rep("""      let result;
+      if (action === "fund") result = await actionFund(isins);
+      else if (action === "compare") result = await actionCompare(isins);
+      else if (action === "backtest") result = await actionBacktest(isins, weights);
+      else throw new Error("action desconocido: "+action);
+""", """      const correr = async () => {
+        if (action === "fund") return actionFund(isins);
+        if (action === "compare") return actionCompare(isins);
+        if (action === "backtest") return actionBacktest(isins, weights);
+        throw new Error("action desconocido: "+action);
+      };
+      let result = await correr();
+      if (window.__hfColaPendientes) window.__hfColaPendientes().then(async (n) => {
+        if (!n) return;
+        log("cola de Morningstar: " + n + " fondo(s) con días nuevos, se repinta");
+        try{ await correr(); }catch(e){ console.warn("[autoFlow] repintado tras la cola", e); }
+      });
 """)
 rep('dpSetStatus("ok","Ya está en el repositorio: "+isin+". Se actualiza solo cada noche.");',
     'dpSetStatus("ok","Ya está en el repositorio: "+isin+". Lo nuevo se pide a Morningstar al abrirlo.");')

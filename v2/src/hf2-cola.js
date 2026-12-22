@@ -120,15 +120,25 @@
     var marca = meta[CLAVE_ESTADO] || {};
     var res = { estado: "guardada", hasta: hasta, motivo: marca.cuadra === false ? (marca.motivo || "") : "" };
     if (!hfColaVieja(rows, hoy)) return res;
-    // divisa: la de la ficha; sin ella, EUR (como funddash_refresh.candidate_currencies) y la guarda dice si cuadra
+    // divisa (como funddash_refresh.candidate_currencies): la de la ficha y, si no cuadra, EUR. La serie guardada no
+    // siempre está en la divisa de la ficha: las altas de fund-analyzer (build_rows_daily) se guardan en EUR aunque la
+    // clase sea USD (encargo #1582: en 137 clases USD la cola salía «no cuadra» por pedirla en USD).
     var cur = divisaIso(meta), supuesta = !cur;
-    if (supuesta) cur = "EUR";
-    var bajarFn = opts.bajar || bajar, desde = restarDias(hasta, HF_COLA.solape_dias), price, growth = [];
-    try { price = await bajarFn("price", isin, cur, desde, hoy); }
-    catch (e) { return { estado: "guardada_sin_actualizar", hasta: hasta, motivo: "Morningstar no contesta (" + ((e && e.message) || "sin conexión") + ")" }; }
-    try { growth = await bajarFn("growth", isin, cur, desde, hoy); }
-    catch (e) { return { estado: "guardada_sin_actualizar", hasta: hasta, motivo: "Morningstar no contesta la serie con repartos (" + ((e && e.message) || "sin conexión") + ")" }; }
-    var d = hfColaDecidir(rows, price, growth);
+    var monedas = cur && cur !== "EUR" ? [cur, "EUR"] : ["EUR"];
+    var bajarFn = opts.bajar || bajar, desde = restarDias(hasta, HF_COLA.solape_dias), d = null, vacias = 0;
+    for (var k = 0; k < monedas.length; k++) {
+      var price, growth = [];
+      try { price = await bajarFn("price", isin, monedas[k], desde, hoy); }
+      catch (e) { return { estado: "guardada_sin_actualizar", hasta: hasta, motivo: "Morningstar no contesta (" + ((e && e.message) || "sin conexión") + ")" }; }
+      try { growth = await bajarFn("growth", isin, monedas[k], desde, hoy); }
+      catch (e) { return { estado: "guardada_sin_actualizar", hasta: hasta, motivo: "Morningstar no contesta la serie con repartos (" + ((e && e.message) || "sin conexión") + ")" }; }
+      if (!price || !price.length) { vacias++; d = { estado: "no_cuadra", filas: [], motivo: "Morningstar no devolvió datos del tramo reciente" }; continue; }
+      d = hfColaDecidir(rows, price, growth);
+      if (d.estado !== "no_cuadra") break;
+      if (monedas.length > 1) d.motivo = monedas[k] + ": " + d.motivo;
+    }
+    // Morningstar sin nada reciente (índices, fondos parados): no es que no cuadre; lo guardado con su fecha y sin marca
+    if (vacias === monedas.length) return { estado: "guardada_sin_actualizar", hasta: hasta, motivo: "Morningstar no tiene datos recientes" };
     if (d.estado === "no_cuadra" && supuesta)                  // la divisa era una suposición: no se marca el fondo
       return { estado: "guardada_sin_actualizar", hasta: hasta, motivo: "la ficha no dice la divisa y en EUR no cuadra (" + d.motivo + ")" };
     if (d.estado === "no_cuadra") {
