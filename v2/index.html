@@ -866,6 +866,9 @@ body.hf-dark.hf2-legacy #screen1 > *:not(#hf2Fund), body.hf-dark.hf2-legacy #scr
 /* línea del corte del histórico / datos excluidos (encargo #1536) */
 .hf2corte{ font-size:12px; color:var(--h2-mut); margin:0 0 10px; line-height:1.45; }
 .hf2corte b{ color:var(--h2-ink); font-weight:600; }
+/* las cifras del análisis de fund-analyzer, las mismas que el portal (encargo #1548) */
+.hf2fa{ font-size:12px; color:var(--h2-mut, #6B7790); margin:-4px 4px 12px; line-height:1.5; }
+.hf2fa b{ color:var(--h2-ink, #0B1A33); font-weight:600; }
 
 </style>
 </head>
@@ -14419,6 +14422,7 @@ async function mstDoSearch(){
   window.__fdSaveDirty = () => fdSaveDirty();
   window.__fdStore = store;
   window.__fdLazy = fdLazyMap;
+  window.__fdEnsure = fdEnsureSeries;   // serie de un fondo del repositorio bajo demanda (libre de riesgo del Sharpe, encargo #1548)
   // escribe UN campo de la ficha (meta) de un fondo: lee la ficha de la nube, añade el campo y la devuelve; la serie no se toca
   window.__fdSaveMeta = async function(isin, field, value){
     const filtro = "/rest/v1/funds?isin=eq." + encodeURIComponent(isin);
@@ -18157,6 +18161,54 @@ body.pdfExporting .pdfPairCard .pill {
     return { cum: cum, ann: days >= 360 ? Math.pow(1 + cum, 365.25/days) - 1 : null, vol: arr.length >= 6 ? sd(arr) * Math.sqrt(12) : null,
              mdd: mdd, mddT: mddT, days: days, mr: mr };
   }
+  /* ---------------- cifras iguales que el portal (encargo #1548) ----------------
+     1) KPIs «desde el inicio» de un fondo (volatilidad, máx. caída mensual, rolling 3/5/10A, Sharpe 3A/5A): los de
+        fund-analyzer (meta.kpisFA, que copia tools/funddash_sync --kpis desde fund_groups.rendimiento_jsonb), los MISMOS
+        que enseñan el portal y su ficha. La v2 no los recalcula: solo los calcula ella (con las mismas definiciones de
+        morningstar_daily.kpis_comparador) si el fondo no los tiene.
+     2) Sharpe: exceso mensual sobre el libre de riesgo de fund-analyzer (RF_ISIN, monetario en euros que replica el €STR):
+        media(exceso) / desv(exceso) · √12 (morningstar_daily._sharpe y kpis_comparador). Sin esa serie, «—»; nunca contra 0 %. */
+  var RF_ISIN = "FR0000989626", RF = { m: null, st: "" };
+  function rfMonthly(){
+    if (RF.m || RF.st) return RF.m;
+    var st = window.__fdStore, ens = window.__fdEnsure;
+    if (!st || !ens || !st[RF_ISIN]) return null;            // el índice del repositorio aún no ha llegado: se reintenta
+    RF.st = "cargando";
+    ens(RF_ISIN).then(function(){ var f = st[RF_ISIN]; RF.m = monthlyRets(pts((f && f.rows) || [], -Infinity, Infinity)); RF.st = "ok";
+        C.sig = ""; F.sig = ""; if (window.HF2B) HF2B.state.sig = ""; })
+      .catch(function(e){ RF.st = "error"; console.warn("[HF2] libre de riesgo " + RF_ISIN + ": sin serie, Sharpe en «—»", e); });
+    return null;
+  }
+  function sharpeRf(mr, rf){   // mr, rf: {"AAAA-MM": rentabilidad del mes}; meses del fondo con dato del libre de riesgo
+    if (!mr || !rf) return null;
+    var ex = Object.keys(mr).filter(function(k){ return k in rf; }).map(function(k){ return mr[k] - rf[k]; });
+    if (ex.length < 6) return null;
+    var s = sd(ex); return s > 0 ? mean(ex) / s * Math.sqrt(12) : null;
+  }
+  function sharpeRolling(me, rf, N){   // me: cierres de mes [[t, v]] → media del Sharpe de las ventanas de N años con todo el rf
+    if (!rf || !me) return null;
+    var r = [], k = 12 * N, out = [];
+    for (var i = 1; i < me.length; i++) if (me[i-1][1] > 0) r.push([new Date(me[i][0]).toISOString().slice(0, 7), me[i][1] / me[i-1][1] - 1]);
+    for (var j = k; j <= r.length; j++){
+      var w = r.slice(j - k, j); if (w.some(function(x){ return !(x[0] in rf); })) continue;
+      var ex = w.map(function(x){ return x[1] - rf[x[0]]; }), s = sd(ex); if (s > 0) out.push(mean(ex) / s * Math.sqrt(12));
+    }
+    return out.length ? mean(out) : null;
+  }
+  var KFA = { vol: "volatilidad", mddM: "max_drawdown_mensual", sh3: "sharpe_rolling_3a", sh5: "sharpe_rolling_5a", r3: "rentab_rolling_3a", r5: "rentab_rolling_5a", r10: "rentab_rolling_10a" };
+  function kpisFA(isin){ var st = window.__fdStore, f = isin && st && st[isin], k = f && f.meta && f.meta.kpisFA; return (k && typeof k === "object") ? k : null; }
+  function conFA(fs, k){   // medidas propias → las de fund-analyzer donde las hay (en % → fracción; el Sharpe, tal cual)
+    if (!k) return fs;
+    var o = Object.assign({}, fs, { fa: true });
+    Object.keys(KFA).forEach(function(c){ var v = k[KFA[c]]; o[c] = (v == null || !isFinite(v)) ? null : (c.charAt(0) === "s" ? Number(v) : v / 100); });
+    return o;
+  }
+  function faLinea(k){   // la línea «Del análisis» de la ficha: las cifras del portal
+    if (!k) return "";
+    function p(v){ return v == null ? "—" : pct(v / 100, 1, true); } function q(v){ return v == null ? "—" : num(Number(v), 2); }
+    return "<b>Desde el inicio, como en el portal</b> · Volatilidad " + (k.volatilidad == null ? "—" : pct(k.volatilidad / 100, 1)) + " · Máx. caída (mensual) " + p(k.max_drawdown_mensual) +
+      " · Rentab. rolling 3A " + p(k.rentab_rolling_3a) + " · 5A " + p(k.rentab_rolling_5a) + " · 10A " + p(k.rentab_rolling_10a) + " · Sharpe 3A " + q(k.sharpe_rolling_3a) + " · 5A " + q(k.sharpe_rolling_5a);
+  }
   function years(series){   // rentabilidad por año natural con la serie completa; el año en curso, hasta su último dato
     var last = {}, lastT = {}, ys = [];
     series.forEach(function(x){ var v = val(x); if (!(v > 0)) return; var t = tOf(x), y = new Date(t).getUTCFullYear(); if (!(y in last)) ys.push(y); last[y] = v; lastT[y] = t; });
@@ -18284,16 +18336,15 @@ body.pdfExporting .pdfPairCard .pill {
   function rollVol(me, N){ var r = [], o = [], w = 12 * N; for (var i = 1; i < me.length; i++) r.push(me[i][1] / me[i-1][1] - 1); for (i = w; i <= r.length; i++) o.push([me[i][0], sd(r.slice(i - w, i)) * Math.sqrt(12)]); return o; }
   /* medidas con TODO el historial del fondo (no solo el periodo común). Definiciones:
      ann = anualizada desde el primer dato; vol = desviación de las rentabilidades mensuales × √12 desde el inicio;
-     mddM = máx. caída de pico a valle con cierres de fin de mes; sharpe = ann / vol (tipo sin riesgo 0 %);
-     sh5 = media del Sharpe de todas las ventanas de 5 años (paso mensual); rN = media de la anualizada en ventanas de N años;
+     mddM = máx. caída de pico a valle con cierres de fin de mes; shN = media del Sharpe (exceso sobre el €STR, sharpeRolling)
+     de todas las ventanas de N años (paso mensual); rN = media de la anualizada en ventanas de N años;
      vN = media de la volatilidad en ventanas de N años; ddN(f) = máx. caída en los últimos N años con cierres de frecuencia f. */
   function fullStats(series){
     var p = pts(series, -Infinity, Infinity); if (p.length < 2) return null;
     var st = stats(p), me = monthEnds(p);
     function rm(N){ var a = rollAnn(me, N); return a.length ? mean(a.map(function(x){ return x[1]; })) : null; }
     function vm(N){ var a = rollVol(me, N); return a.length ? mean(a.map(function(x){ return x[1]; })) : null; }
-    var ra5 = rollAnn(me, 5), rv5 = rollVol(me, 5), sh = [];
-    for (var i = 0; i < Math.min(ra5.length, rv5.length); i++) if (rv5[i][1] > 0) sh.push(ra5[i][1] / rv5[i][1]);
+    var rf = rfMonthly();
     var lastT = p[p.length - 1][0], memo = {};
     function ddN(N, f){
       var key = N + f; if (key in memo) return memo[key];
@@ -18301,7 +18352,7 @@ body.pdfExporting .pdfPairCard .pill {
       if (N){ var cut = lastT - N * 365.25 * 864e5; if (p[0][0] > cut + 31 * 864e5) return (memo[key] = null); q = p.filter(function(x){ return x[0] >= cut; }); }
       return (memo[key] = q.length >= 2 ? ddOf(resample(q, f)).mdd : null);
     }
-    return { t0: p[0][0], ann: st.ann, vol: st.vol, mdd: st.mdd, mddM: ddOf(resample(p, "m")).mdd, sharpe: (st.ann != null && st.vol) ? st.ann / st.vol : null, sh5: sh.length ? mean(sh) : null,
+    return { t0: p[0][0], ann: st.ann, vol: st.vol, mdd: st.mdd, mddM: ddOf(resample(p, "m")).mdd, sh3: sharpeRolling(me, rf, 3), sh5: sharpeRolling(me, rf, 5),
              r3: rm(3), r5: rm(5), r10: rm(10), v3: vm(3), v5: vm(5), v10: vm(10), ddN: ddN, p: p };
   }
   function downMin(w, n){ if (w.length <= n) return w; var k = Math.ceil(w.length / n), o = []; for (var i = 0; i < w.length; i += k){ var b = w[i]; for (var j = i + 1; j < Math.min(w.length, i + k); j++) if (w[j][1] < b[1]) b = w[j]; o.push(b); } return o; }
@@ -18636,14 +18687,14 @@ body.pdfExporting .pdfPairCard .pill {
     }
 
     /* medidas desde el inicio de cada fondo + índice de referencia */
-    items.forEach(function(it){ var sr = ser(it.f); if (!it.f._hf2 || it.f._hf2n !== sr.length){ it.f._hf2 = fullStats(sr); it.f._hf2n = sr.length; } it.fs = it.f._hf2 || {};
+    items.forEach(function(it){ var sr = ser(it.f); if (!it.f._hf2 || it.f._hf2n !== sr.length + RF.st){ it.f._hf2 = fullStats(sr); it.f._hf2n = sr.length + RF.st; } it.fs = conFA(it.f._hf2 || {}, kpisFA(it.isin));
       it.ix = it.isin && window.HF2I ? HF2I.choice(it.isin) : { spec: "", src: "none" };
       var ip = it.ix.spec ? HF2I.series(it.ix.spec) : [];
       it.ip = ip; it.xs = ip && ip.length && it.fs.p ? HF2I.excess(it.fs.p, ip) : null; });
     var cost = costOf(items.map(function(it){ return it.isin; }));
-    var cols = [["t0","Inicio",0],["aum","Patrimonio",0],["fee",cost.lab,-1],["ann","Anualizada",1],["vol","Volatilidad",-1],["mddM","Máx. caída",1],["sharpe","Sharpe",1],["sh5","Sharpe 5A",1],["r3","Rolling 3A",1],["r5","Rolling 5A",1],["r10","Rolling 10A",1],["xs","vs índice",1]];
-    var TIP = { t0: "Año del primer dato del fondo", aum: "Patrimonio del fondo (todas sus clases), en millones de euros, del catálogo", fee: cost.tip, ann: "Rentabilidad anualizada desde su primer dato", vol: "Volatilidad media desde el inicio: desviación de las rentabilidades mensuales × √12",
-      mddM: "Mayor caída de pico a valle desde el inicio, con cierres de fin de mes", sharpe: "Rentabilidad anualizada entre volatilidad desde el inicio (tipo sin riesgo 0 %)", sh5: "Media del Sharpe de todas las ventanas de 5 años (paso mensual, tipo sin riesgo 0 %)",
+    var cols = [["t0","Inicio",0],["aum","Patrimonio",0],["fee",cost.lab,-1],["ann","Anualizada",1],["vol","Volatilidad",-1],["mddM","Máx. caída",1],["sh3","Sharpe 3A",1],["sh5","Sharpe 5A",1],["r3","Rolling 3A",1],["r5","Rolling 5A",1],["r10","Rolling 10A",1],["xs","vs índice",1]];
+    var TIP = { t0: "Año del primer dato del fondo", aum: "Patrimonio del fondo (todas sus clases), en millones de euros, del catálogo", fee: cost.tip, ann: "Rentabilidad anualizada desde su primer dato", vol: "Volatilidad media desde el inicio: desviación de las rentabilidades mensuales × √12 (la de fund-analyzer, igual que en el portal)",
+      mddM: "Mayor caída de pico a valle desde el inicio, con cierres de fin de mes", sh3: "Media del Sharpe de todas las ventanas de 3 años (paso mensual), sobre el monetario en euros (€STR)", sh5: "Media del Sharpe de todas las ventanas de 5 años (paso mensual), sobre el monetario en euros (€STR)",
       r3: "Media de la rentabilidad anualizada en todas las ventanas de 3 años", r5: "Media de la rentabilidad anualizada en todas las ventanas de 5 años", r10: "Media de la rentabilidad anualizada en todas las ventanas de 10 años",
       xs: "Anualizada del fondo menos la de su índice de referencia, en el tramo en que existen los dos. Pulsa para cambiar el índice" };
     function key(it, k){ var f = it.fs; return k === "aum" ? (info(it.isin).aum == null ? null : info(it.isin).aum) : k === "fee" ? cost.v(it.isin) : k === "xs" ? (it.xs ? it.xs.d : null) : (f[k] == null ? null : f[k]); }
@@ -18661,7 +18712,7 @@ body.pdfExporting .pdfPairCard .pill {
         if (k === "t0") txt = v == null ? "—" : '<span class="mut">' + yr(v) + "</span>";
         else if (k === "aum") txt = v == null ? '<span class="mut">—</span>' : fmtAum(v);
         else if (k === "fee") txt = v == null ? '<span class="mut">—</span>' : num(v * 100, 2) + " %";
-        else if (k === "sharpe" || k === "sh5") txt = v == null ? '<span class="mut">—</span>' : num(v, 2);
+        else if (k === "sh3" || k === "sh5") txt = v == null ? '<span class="mut">—</span>' : num(v, 2);
         else if (k === "vol" || k === "mddM") txt = pct(v, 1);
         else if (k === "xs"){
           if (!it.isin){ html += '<td class="sepl mut">—</td>'; return; }
@@ -18678,7 +18729,7 @@ body.pdfExporting .pdfPairCard .pill {
       html += (wide ? '<td class="sp">' + spark(it.p, it.color) + "</td>" : "") + "</tr>";
     });
     $("hf2Sum").innerHTML = html + "</tbody></table>" +
-      '<div class="hf2foot">Volatilidad: rentabilidades mensuales × √12 · Máx. caída: de pico a valle con cierres de fin de mes · Sharpe con tipo sin riesgo 0 % · Sharpe 5A y rolling: media de todas las ventanas · ' + esc(cost.lab) + ": del catálogo</div>";
+      '<div class="hf2foot">Volatilidad, máx. caída, Sharpe y rolling: los del análisis de fund-analyzer, los mismos que el portal' + (items.some(function(it){ return !it.fs.fa; }) ? " (calculados aquí, con las mismas reglas, en los fondos que aún no tienen análisis)" : "") + ' · Volatilidad: rentabilidades mensuales × √12 · Máx. caída: de pico a valle con cierres de fin de mes · Sharpe sobre el monetario en euros (€STR) · Sharpe y rolling: media de todas las ventanas · ' + esc(cost.lab) + ": del catálogo</div>";
     Array.prototype.forEach.call($("hf2Sum").querySelectorAll("th[data-k]"), function(th){ th.addEventListener("click", function(){ var k = th.dataset.k, low = (k === "vol" || k === "t0" || k === "fee");
       if (C.sort === k){ if (C.asc === low){ C.asc = !C.asc; } else { C.sort = null; C.asc = false; } } else { C.sort = k; C.asc = low; } renderCmp(); }); });
     if (window.HF2I) HF2I.bind($("hf2Sum"));
@@ -18857,7 +18908,7 @@ body.pdfExporting .pdfPairCard .pill {
     var loaded = document.body.dataset.s1 === "1" && series.length >= 2, nm = fundName();
     var isin = String(st0.sourceKey || "").split("|")[1] || ""; if (!isinOk(isin)) isin = "";
     var I = window.HF2I || { ver: 0 };
-    var sig = (loaded ? series.length + "@" + tOf(series[series.length-1]) + nm.short + isin : "0") + "#" + perSig(F) + (F.dd || "") + (F.rm || "") + (F.rn || "") + DARK + "#" + I.ver + "#" + ($("hf2FBody") ? $("hf2FBody").clientWidth : 0);
+    var sig = RF.st + (loaded ? series.length + "@" + tOf(series[series.length-1]) + nm.short + isin : "0") + "#" + perSig(F) + (F.dd || "") + (F.rm || "") + (F.rn || "") + DARK + "#" + I.ver + "#" + ($("hf2FBody") ? $("hf2FBody").clientWidth : 0);
     if (sig === F.sig) return; F.sig = sig;
     var chips = $("hf2FChips"), per = $("hf2FPer"), body = $("hf2FBody"); chips.innerHTML = "";
     cortesNota($("hf2FCortes"), []);
@@ -18874,7 +18925,7 @@ body.pdfExporting .pdfPairCard .pill {
     /* años del periodo: se incluye el cierre del año anterior si cae justo antes del inicio, para no perder el primer año completo */
     var serP = (t0 === all[0][0] && tEnd === all[all.length-1][0]) ? series : series.filter(function(x){ var t = tOf(x); return t >= t0 - 10 * 864e5 && t <= tEnd; });
     var st = stats(p), yr = years(serP);
-    var sharpe = (st.ann != null && st.vol) ? st.ann / st.vol : null;
+    var sharpe = sharpeRf(st.mr, rfMonthly());
     /* índice de referencia: no limita el periodo; si empieza más tarde, arranca a la altura del fondo */
     var ix = isin && window.HF2I ? HF2I.choice(isin) : { spec: "", src: "none" }, ip = ix.spec ? HF2I.series(ix.spec) : [], ipP = [], xs = null, cov = "", idxIt = null;
     if (ip && ip.length){
@@ -18889,6 +18940,7 @@ body.pdfExporting .pdfPairCard .pill {
     function kpi(l, v, cls, tip){ return '<div class="hf2kpi"' + (tip ? ' title="' + tip + '"' : "") + "><span>" + l + "</span><b" + (cls ? ' class="' + cls + '"' : "") + ">" + v + "</b></div>"; }
     if (!$("hf2FEvo")){
       body.innerHTML = '<div class="hf2head"><div><h1 id="hf2FName"></h1><p id="hf2FSub"></p><div class="hf2idxrow" id="hf2FIdx"></div></div><div class="hf2kpis" id="hf2FKpis"></div></div>' +
+        '<div class="hf2fa" id="hf2FFa"></div>' +
         '<div class="hf2card"><h3>Evolución <small id="hf2FEvoS">rentabilidad acumulada en el periodo</small></h3><div class="hf2plot" id="hf2FEvo"></div></div>' +
         '<div class="hf2grid"><div class="hf2card"><h3>Rentabilidad por año</h3><div class="hf2plot" id="hf2FYears"></div></div>' +
         '<div class="hf2card"><h3>Volatilidad por año <small>anualizada, separando días al alza y a la baja</small></h3><div class="hf2plot" id="hf2FVol"></div></div>' +
@@ -18901,9 +18953,10 @@ body.pdfExporting .pdfPairCard .pill {
     $("hf2FName").textContent = nm.short;
     $("hf2FSub").textContent = [nm.sub, dES(p[0][0]) + " – " + dES(tEnd)].filter(Boolean).join("  ·  ");
     $("hf2FKpis").innerHTML = (st.ann != null ? kpi("Anualizada", pct(st.ann, 1, true), st.ann < 0 ? "neg" : "pos") : "") + kpi("Acumulada", pct(st.cum, Math.abs(st.cum) >= 1 ? 0 : 1, true), st.ann == null ? (st.cum < 0 ? "neg" : "pos") : "") +
-      kpi("Volatilidad", pct(st.vol, 1), "", "Anualizada, con cierres mensuales") + (sharpe != null ? kpi("Sharpe", num(sharpe, 2), "", "Rentabilidad anualizada entre volatilidad (tipo sin riesgo 0 %)") : "") +
+      kpi("Volatilidad", pct(st.vol, 1), "", "Anualizada, con cierres mensuales") + kpi("Sharpe", sharpe == null ? "—" : num(sharpe, 2), "", "Exceso sobre el monetario en euros (€STR) con rentabilidades mensuales del periodo, anualizado") +
       kpi("Máx. caída", pct(st.mdd, 1), "", "De pico a valle con cierres diarios") +
       (isin ? kpi("vs índice", xs ? pct(xs.d, 1, true) : "—", xs && Math.abs(xs.d) >= 0.0005 ? (xs.d < 0 ? "neg" : "pos") : "", xs ? "Anualizada del fondo (" + pct(xs.f, 1, true) + ") menos la del índice (" + pct(xs.i, 1, true) + ") del " + dES(xs.t0) + " al " + dES(xs.t1) : "Sin índice o sin un año de datos en común") : "");
+    var fa = faLinea(kpisFA(isin)), faEl = $("hf2FFa"); faEl.innerHTML = fa; faEl.style.display = fa ? "" : "none";
     var it = { short: nm.short, color: PAL[0], p: p, st: st };
     var H1 = Math.max(300, Math.min(420, Math.round(window.innerHeight * 0.40))), H2 = 290;
     plotEvolution("hf2FEvo", idxIt ? [it, idxIt] : [it], H1, true);
@@ -18951,7 +19004,7 @@ body.pdfExporting .pdfPairCard .pill {
   function tick(){ try{ renderCmp(); }catch(e){ console.warn("[HF2] cmp", e); } try{ renderFund(); }catch(e){ console.warn("[HF2] fund", e); } try{ if (window.HF2B) HF2B.render(); }catch(e){ console.warn("[HF2] bt", e); } }
   window.HF2 = { tick: tick, state: { C: C, F: F }, setTheme: setTheme,
     lib: { $: $, esc: esc, h: h, val: val, ser: ser, tOf: tOf, dES: dES, dISO: dISO, num: num, pct: pct, clip: clip, nameParts: nameParts, pts: pts, stats: stats, years: years, yearsVol: yearsVol, spark: spark, base: base, plot: plot, msg: msg, clear: clear,
-      plotEvolution: plotEvolution, ddCard: ddCard, ddBind: ddBind, ddRender: ddRender, rollCard: rollCard, rollRender: rollRender, perMarkup: perMarkup, perBind: perBind, perRender: perRender, perSig: perSig, monthEnds: monthEnds, rollWin: rollWin, worstOf: worstOf, HZ: HZ, rgba: rgba, sw: sw, resample: resample, ddOf: ddOf, fullStats: fullStats,
+      plotEvolution: plotEvolution, ddCard: ddCard, ddBind: ddBind, ddRender: ddRender, rollCard: rollCard, rollRender: rollRender, perMarkup: perMarkup, perBind: perBind, perRender: perRender, perSig: perSig, monthEnds: monthEnds, rollWin: rollWin, worstOf: worstOf, HZ: HZ, rgba: rgba, sw: sw, resample: resample, ddOf: ddOf, fullStats: fullStats, rfMonthly: rfMonthly, sharpeRf: sharpeRf,
       th: function(){ return { PAL: PAL, INK: INK, MUT: MUT, FAINT: FAINT, HAIR: HAIR, POS: POS, NEG: NEG, SURF: SURF, ZERO: ZERO, DARK: DARK, FONT: FONT }; } } };
   function start(){ initTheme(); tick(); setInterval(tick, 300); }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
@@ -19643,7 +19696,7 @@ body.pdfExporting .pdfPairCard .pill {
       Array.prototype.forEach.call($("hf2BY").children, function(b){ b.addEventListener("click", function(){ B.ymode = b.dataset.m; B.sig = ""; render(); }); });
       $("hf2BMore").addEventListener("click", function(){ setLegacy(!B.legacy); this.textContent = B.legacy ? "Ocultar vista clásica" : "Más análisis"; });
     }
-    var sharpe = (st.ann != null && st.vol) ? st.ann / st.vol : null;
+    var sharpe = L.sharpeRf(st.mr, L.rfMonthly());   // sobre el monetario en euros (€STR), como el portal (encargo #1548)
     /* índice de la cartera: mezcla de los índices de sus fondos por peso (se puede cambiar) */
     var I = window.HF2I, ixAuto = I ? I.portfolio(act.map(function(i){ var f = BTs().funds[i]; return { isin: (f && f.meta && f.meta.isin) || (f && f.fileName && f.fileName.indexOf("repo:") === 0 ? f.fileName.slice(5) : ""), w: Number(BTs().weights[i]) || 0 }; })) : "";
     var ixSpec = I ? (I.bt != null ? I.bt : ixAuto) : "", ip = ixSpec ? I.series(ixSpec) : [], idxIt = null, xs = null, cov = "";
@@ -19660,7 +19713,7 @@ body.pdfExporting .pdfPairCard .pill {
     function kpi(l, v, cls, tip){ return '<div class="hf2kpi"' + (tip ? ' title="' + tip + '"' : "") + "><span>" + l + "</span><b" + (cls ? ' class="' + cls + '"' : "") + ">" + v + "</b></div>"; }
     $("hf2BSub").textContent = act.length + (act.length === 1 ? " fondo" : " fondos") + " · " + REB.filter(function(o){ return o[0] === mode; })[0][1].toLowerCase();
     $("hf2BKpis").innerHTML = (st.ann != null ? kpi("Anualizada", pct(st.ann, 1, true), st.ann < 0 ? "neg" : "pos") : "") + kpi("Acumulada", pct(st.cum, Math.abs(st.cum) >= 1 ? 0 : 1, true), st.ann == null ? (st.cum < 0 ? "neg" : "pos") : "") +
-      kpi("Volatilidad", pct(st.vol, 1), "", "Anualizada, con cierres mensuales") + (sharpe != null ? kpi("Sharpe", num(sharpe, 2), "", "Rentabilidad anualizada entre volatilidad (tipo sin riesgo 0 %)") : "") +
+      kpi("Volatilidad", pct(st.vol, 1), "", "Anualizada, con cierres mensuales") + kpi("Sharpe", sharpe == null ? "—" : num(sharpe, 2), "", "Exceso sobre el monetario en euros (€STR) con rentabilidades mensuales del periodo, anualizado") +
       kpi("Máx. caída", pct(st.mdd, 1), "", "De pico a valle con cierres diarios") + kpi("vs índice", xs ? pct(xs.d, 1, true) : "—", xs && Math.abs(xs.d) >= 0.0005 ? (xs.d < 0 ? "neg" : "pos") : "", xs ? "Anualizada de la cartera (" + pct(xs.f, 1, true) + ") menos la del índice (" + pct(xs.i, 1, true) + ")" : "Sin índice o sin un año de datos en común");
     /* si el periodo a medida empieza en los primeros días de enero, ese año cuenta entero: la cartera arranca con su valor inicial como cierre del año anterior */
     var portY = port; if (!isFull && port.length){ var d0 = new Date(L.tOf(port[0])); if (d0.getUTCMonth() === 0 && d0.getUTCDate() <= 10){ var b0 = Object.assign({}, port[0]); b0.date = new Date(Date.UTC(d0.getUTCFullYear() - 1, 11, 31)); portY = [b0].concat(port); } }

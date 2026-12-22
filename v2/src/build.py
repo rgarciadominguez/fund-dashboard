@@ -41,6 +41,7 @@ rep("    })().finally(() => fdPending.delete(isin));", "    })().finally(() => {
 rep("  window.mstBuildParsed = mstBuildParsed;\n", "  window.mstBuildParsed = mstBuildParsed;\n  window.mstSearch = mstSearch;\n")
 rep("  window.__fdStore = store;\n", """  window.__fdStore = store;
   window.__fdLazy = fdLazyMap;
+  window.__fdEnsure = fdEnsureSeries;   // serie de un fondo del repositorio bajo demanda (libre de riesgo del Sharpe, encargo #1548)
   // escribe UN campo de la ficha (meta) de un fondo: lee la ficha de la nube, añade el campo y la devuelve; la serie no se toca
   window.__fdSaveMeta = async function(isin, field, value){
     const filtro = "/rest/v1/funds?isin=eq." + encodeURIComponent(isin);

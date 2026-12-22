@@ -115,7 +115,7 @@
       Array.prototype.forEach.call($("hf2BY").children, function(b){ b.addEventListener("click", function(){ B.ymode = b.dataset.m; B.sig = ""; render(); }); });
       $("hf2BMore").addEventListener("click", function(){ setLegacy(!B.legacy); this.textContent = B.legacy ? "Ocultar vista clásica" : "Más análisis"; });
     }
-    var sharpe = (st.ann != null && st.vol) ? st.ann / st.vol : null;
+    var sharpe = L.sharpeRf(st.mr, L.rfMonthly());   // sobre el monetario en euros (€STR), como el portal (encargo #1548)
     /* índice de la cartera: mezcla de los índices de sus fondos por peso (se puede cambiar) */
     var I = window.HF2I, ixAuto = I ? I.portfolio(act.map(function(i){ var f = BTs().funds[i]; return { isin: (f && f.meta && f.meta.isin) || (f && f.fileName && f.fileName.indexOf("repo:") === 0 ? f.fileName.slice(5) : ""), w: Number(BTs().weights[i]) || 0 }; })) : "";
     var ixSpec = I ? (I.bt != null ? I.bt : ixAuto) : "", ip = ixSpec ? I.series(ixSpec) : [], idxIt = null, xs = null, cov = "";
@@ -132,7 +132,7 @@
     function kpi(l, v, cls, tip){ return '<div class="hf2kpi"' + (tip ? ' title="' + tip + '"' : "") + "><span>" + l + "</span><b" + (cls ? ' class="' + cls + '"' : "") + ">" + v + "</b></div>"; }
     $("hf2BSub").textContent = act.length + (act.length === 1 ? " fondo" : " fondos") + " · " + REB.filter(function(o){ return o[0] === mode; })[0][1].toLowerCase();
     $("hf2BKpis").innerHTML = (st.ann != null ? kpi("Anualizada", pct(st.ann, 1, true), st.ann < 0 ? "neg" : "pos") : "") + kpi("Acumulada", pct(st.cum, Math.abs(st.cum) >= 1 ? 0 : 1, true), st.ann == null ? (st.cum < 0 ? "neg" : "pos") : "") +
-      kpi("Volatilidad", pct(st.vol, 1), "", "Anualizada, con cierres mensuales") + (sharpe != null ? kpi("Sharpe", num(sharpe, 2), "", "Rentabilidad anualizada entre volatilidad (tipo sin riesgo 0 %)") : "") +
+      kpi("Volatilidad", pct(st.vol, 1), "", "Anualizada, con cierres mensuales") + kpi("Sharpe", sharpe == null ? "—" : num(sharpe, 2), "", "Exceso sobre el monetario en euros (€STR) con rentabilidades mensuales del periodo, anualizado") +
       kpi("Máx. caída", pct(st.mdd, 1), "", "De pico a valle con cierres diarios") + kpi("vs índice", xs ? pct(xs.d, 1, true) : "—", xs && Math.abs(xs.d) >= 0.0005 ? (xs.d < 0 ? "neg" : "pos") : "", xs ? "Anualizada de la cartera (" + pct(xs.f, 1, true) + ") menos la del índice (" + pct(xs.i, 1, true) + ")" : "Sin índice o sin un año de datos en común");
     /* si el periodo a medida empieza en los primeros días de enero, ese año cuenta entero: la cartera arranca con su valor inicial como cierre del año anterior */
     var portY = port; if (!isFull && port.length){ var d0 = new Date(L.tOf(port[0])); if (d0.getUTCMonth() === 0 && d0.getUTCDate() <= 10){ var b0 = Object.assign({}, port[0]); b0.date = new Date(Date.UTC(d0.getUTCFullYear() - 1, 11, 31)); portY = [b0].concat(port); } }
