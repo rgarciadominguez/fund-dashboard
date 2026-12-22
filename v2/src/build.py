@@ -200,17 +200,36 @@ html.hfEmbed #hfCarga{top:10px}
 @media (max-width:900px){#hfCarga{top:auto;bottom:18px}}
 @media (prefers-reduced-motion:reduce){#hfCarga .hfsp{animation-duration:2.4s}}
 </style>
+<script id="hf2-abrir">
+__HF2_ABRIR__
+</script>
 <script id="hfCargaIdx">
 (function(){
   /* repositorio de fondos: las 4 páginas salen YA, sin esperar al resto de la página (fdLoadIndex las recoge) */
   var U = "__SB_URL__", K = "__SB_KEY__"; /* filtro-secretos: ignorar (clave anon pública de Supabase, igual que SB_KEY) */
-  var SEL = "isin,updated_at,meta,d0:rows->0->>date,d1:rows->-1->>date";
+  /* encargo #1596: el índice ya NO pide rows->0 / rows->-1 (la base leía la serie entera de los ~1.000 fondos: ~1 s por
+     página y error 500 por tiempo); la fecha inicial y final van en la ficha (meta.serieRango, fund-analyzer). */
+  var SEL = "isin,updated_at,meta";
   var I = window.HFIDX = { url: function(off){ return U + "/rest/v1/funds?select=" + encodeURIComponent(SEL) + "&order=isin&limit=200&offset=" + off; }, pre: null };
-  try{
-    I.pre = [0, 1, 2, 3].map(function(k){
+  /* ficha o comparación (?action=…&isins=…): primero SOLO esos fondos con su serie, luego sus índices de referencia;
+     el índice del buscador sale después, sin quitarles ancho de banda (hf2-abrir.js) */
+  var AB = window.HFABRIR, abrir = AB ? AB.isinsDeUrl(location.search) : [];
+  if (abrir.length){
+    I.abrir = AB.cargar(abrir, { url: U, key: K }).catch(function(e){ try{ console.warn("[hf2-abrir] apertura directa", e); }catch(_){ } return {}; });
+    I.abrirRef = I.abrir.then(function(m){
+      var ya = {}; Object.keys(m).forEach(function(k){ ya[k] = 1; });
+      return AB.cargar(AB.refsDeMeta(Object.keys(m).map(function(k){ return m[k].meta; })).filter(function(k){ return !ya[k]; }), { url: U, key: K });
+    }).catch(function(){ return {}; });
+  }
+  function paginas(){
+    return [0, 1, 2, 3].map(function(k){
       return fetch(I.url(k * 200), { headers: { apikey: K, Authorization: "Bearer " + K } })
         .then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; });
     });
+  }
+  try{
+    if (I.abrir){ var pp = I.abrir.then(paginas); I.pre = [0, 1, 2, 3].map(function(k){ return pp.then(function(a){ return a[k]; }); }); }
+    else I.pre = paginas();
   }catch(_){ I.pre = null; }
   I.take = function(off){ var k = off / 200, p = I.pre && I.pre[k]; if (I.pre && p) I.pre[k] = null; return p || null; };
 
@@ -247,6 +266,7 @@ html.hfEmbed #hfCarga{top:10px}
 })();
 </script>
 """
+CARGA_HEAD = CARGA_HEAD.replace("__HF2_ABRIR__", (here / "hf2-abrir.js").read_text(encoding="utf-8").strip())
 CARGA_HEAD = CARGA_HEAD.replace("__SB_URL__", SB_URL).replace("__SB_KEY__", SB_KEY).replace("__CAT_URL__", cfg["catalog_url"])
 rep('<link rel="preconnect" href="https://fonts.googleapis.com">\n', CARGA_HEAD + '<link rel="preconnect" href="https://fonts.googleapis.com">\n')
 # aviso en el cuerpo (sale con la cabecera) y las librerías, que antes bloqueaban el pintado desde <head>, después de él
@@ -349,6 +369,128 @@ rep('dpSetStatus("ok","Ya está en el repositorio: "+isin+". Se actualiza solo c
     'dpSetStatus("ok","Ya está en el repositorio: "+isin+". Lo nuevo se pide a Morningstar al abrirlo.");')
 rep('n+" fondos. Las series se actualizan solas cada noche en el servidor."',
     'n+" fondos. Lo nuevo de cada serie se pide a Morningstar al abrir el fondo."')
+# ═══ VELOCIDAD (encargo #1596, sigue al #1582) ═══
+# (a) el índice lee la fecha inicial y final de la ficha (meta.serieRango); los fondos sin ella (antes de la pasada de
+#     fund-analyzer, tools/funddash_rango.py) se piden después, de 50 en 50 y solo esos, sin bloquear nada.
+rep("""        all.forEach(f => {
+          if (!f || !f.isin) return;
+          const cur = store[f.isin];""", """        const sinRango = [];
+        all.forEach(f => {
+          if (!f || !f.isin) return;
+          const rg = (f.meta && f.meta.serieRango) || {};
+          if (!f.d1 && rg.d1){ f.d0 = rg.d0 || ""; f.d1 = rg.d1; }
+          else if (!f.d1) sinRango.push(f.isin);
+          const cur = store[f.isin];""")
+rep("""        dpSyncToDatapack(); dpUpdateStats(); dpRenderFundsList();
+        fdState("ok", all.length + " fondos" + (maxd ? " · datos hasta " + fdFmt(maxd) : ""));
+        return all.length;""", """        dpSyncToDatapack(); dpUpdateStats(); dpRenderFundsList();
+        fdState("ok", all.length + " fondos" + (maxd ? " · datos hasta " + fdFmt(maxd) : ""));
+        if (sinRango.length) fdRangosQueFaltan(sinRango);
+        return all.length;""")
+rep("""  const fdPending = new Map();
+  const fdColas = new Map();""", """  // fondos cuya ficha aún no trae meta.serieRango: su fecha inicial y final, leyendo la serie solo de esos (encargo #1596)
+  async function fdRangosQueFaltan(isins){
+    const sel = "isin,d0:rows->0->>date,d1:rows->-1->>date";
+    let n = 0;
+    for (let i = 0; i < isins.length; i += 50){
+      const lote = isins.slice(i, i + 50);
+      try{
+        const r = await sbFetch(SB_URL + "/rest/v1/funds?select=" + encodeURIComponent(sel) + "&isin=in.(" + lote.map(encodeURIComponent).join(",") + ")", {headers: SB_HDR()});
+        if (!r.ok) throw new Error("la nube respondió " + r.status);
+        (await r.json()).forEach(f => {
+          if (!f || !f.isin || !f.d1) return;
+          const lz = fdLazyMap().get(f.isin);
+          if (lz && !lz.d1){ lz.d0 = f.d0 ? String(f.d0).slice(0, 10) : ""; lz.d1 = String(f.d1).slice(0, 10); n++; }
+        });
+      }catch(e){ console.warn("[índice] fechas de " + lote.length + " fondos sin meta.serieRango", e); }
+    }
+    if (n){ dpSyncToDatapack(); dpUpdateStats(); dpRenderFundsList(); }
+  }
+  const fdPending = new Map();
+  const fdColas = new Map();""")
+# (b) la ficha guarda su rango cada vez que la v2 guarda la serie (fuera del modo incrustado)
+rep("""            const r = await sbFetch(SB_URL + "/rest/v1/funds", {method: "POST", headers: SB_HDR(),
+              body: JSON.stringify({isin, meta: f.meta || {}, rows: f.rows, updated_at: new Date().toISOString()})});""", """            if (window.HFABRIR){ f.meta = Object.assign({}, f.meta || {}, {serieRango: HFABRIR.rango(f.rows)}); }   // encargo #1596
+            const r = await sbFetch(SB_URL + "/rest/v1/funds", {method: "POST", headers: SB_HDR(),
+              body: JSON.stringify({isin, meta: f.meta || {}, rows: f.rows, updated_at: new Date().toISOString()})});""")
+# (c) poner en memoria lo que trajo la apertura directa (hf2-abrir.js) sin esperar al índice
+rep("  window.__fdStore = store;\n", """  window.__fdStore = store;
+  window.__fdPoner = function(m){   // {clave: {meta, rows}} de HFABRIR.cargar → memoria (encargo #1596)
+    let n = 0;
+    Object.keys(m || {}).forEach(k => {
+      const f = m[k];
+      if (!f || !Array.isArray(f.rows) || f.rows.length < 2) return;
+      const cur = store[k];
+      if (cur && cur.rows && cur.rows.length >= 2) return;            // ya estaba cargada: no se pisa
+      store[k] = {meta: f.meta || (cur && cur.meta) || {}, rows: f.rows, updatedAt: Date.now()};
+      fdLazyMap().set(k, window.HFABRIR ? HFABRIR.rango(f.rows) : {d0: "", d1: ""});
+      fdSigMap().set(k, fdSig(k));
+      n++;
+      if (window.hfColaAlDia && /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(k)) fdColaEnSegundoPlano(k, store[k], (f.meta && f.meta.name) || k, f.rows);
+    });
+    if (n) dpSyncToDatapack();
+    return n;
+  };
+""")
+# (d) el autoFlow arranca al cargar la página (antes, +800 ms), no espera al índice si ya tiene los fondos que abre,
+#     sondea cada 50 ms (antes 250) y cambia de pestaña sin la pausa de 400 ms
+rep("""    if (document.readyState === "complete") setTimeout(run, 800);
+    else window.addEventListener("load", () => setTimeout(run, 800));""", """    if (document.readyState === "complete") setTimeout(run, 0);
+    else window.addEventListener("load", () => setTimeout(run, 0));""")
+rep("""      try{ if (predicate()) return true; }catch(_){}
+      await new Promise(r=>setTimeout(r, 250));""", """      try{ if (predicate()) return true; }catch(_){}
+      await new Promise(r=>setTimeout(r, 50));""")
+rep("    await new Promise(r=>setTimeout(r, 400));\n", "    await new Promise(r=>setTimeout(r, 30));\n", 3)
+rep("""    try {
+      // Wait for DATAPACK fully populated (loaded flag + funds array non-empty).""", """    try {
+      if (window.HFIDX && HFIDX.abrir && window.__fdPoner){   // encargo #1596: los fondos que se abren, ya pedidos desde <head>
+        try{ window.__fdPoner(await HFIDX.abrir); }catch(e){ log("apertura directa: " + ((e && e.message) || e) + "; se espera al índice"); }
+      }
+      // Wait for DATAPACK fully populated (loaded flag + funds array non-empty).""")
+rep("""      let result = await correr();
+      if (window.__hfColaPendientes) window.__hfColaPendientes().then(async (n) => {
+        if (!n) return;
+        log("cola de Morningstar: " + n + " fondo(s) con días nuevos, se repinta");
+        try{ await correr(); }catch(e){ console.warn("[autoFlow] repintado tras la cola", e); }
+      });
+""", """      let result = await correr();
+      // el portal quita su «Cargando…» en cuanto se ve el gráfico (antes, 2,5 s después) — encargo #1596
+      if (window.hfEmbedAviso && !exportPdf) window.hfEmbedAviso("listo", (window.STATE && window.STATE.sourceName) || "");
+      // repintados en fila (nunca dos a la vez): índices de referencia que llegan después y cola de Morningstar
+      let fila = Promise.resolve();
+      const repintar = (motivo) => { fila = fila.then(async () => {
+        log(motivo + ", se repinta");
+        try{ await correr(); }catch(e){ console.warn("[autoFlow] repintado: " + motivo, e); }
+      }); return fila; };
+      if (window.HFIDX && HFIDX.abrirRef && window.__fdPoner) HFIDX.abrirRef.then((m) => {
+        if (window.__fdPoner(m)) repintar("índices de referencia cargados");
+      });
+      if (window.__hfColaPendientes) window.__hfColaPendientes().then(async (n) => {
+        if (!n) return;
+        repintar("cola de Morningstar: " + n + " fondo(s) con días nuevos");
+      });
+""")
+# (e) las librerías de Excel y PDF ya no bloquean el primer gráfico: se cargan al terminar la página (solo se usan al
+#     exportar); Plotly sigue antes porque pinta los gráficos
+LIBS_DIFERIDAS = """<script id="hfLibsDiferidas">
+window.addEventListener("load", function(){
+  ["https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js",
+   "https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js",
+   "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js",
+   "https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"].forEach(function(u){
+    var sc = document.createElement("script"); sc.src = u; sc.async = false; document.head.appendChild(sc);   // en orden: autotable va tras jspdf
+  });
+});
+</script>
+"""
+rep("""<script src="https://cdn.plot.ly/plotly-2.30.0.min.js"></script><style id="plotly.js-style-global"></style>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<!-- PDF deliverables: jsPDF + jspdf-autotable (legacy: html2canvas se mantiene por compatibilidad) -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+""", """<script src="https://cdn.plot.ly/plotly-2.30.0.min.js"></script><style id="plotly.js-style-global"></style>
+""" + LIBS_DIFERIDAS)
 js = "\n".join((here / f).read_text(encoding="utf-8") for f in ("hf2.js", "hf2-pick.js", "hf2-idx.js", "hf2-bt.js", "hf2-cola.js"))
 js = js.replace("__CAT_URL__", cfg["catalog_url"]).replace("__CAT_KEY__", cfg["catalog_anon_key"])
 # CSS en <head>, antes del primer pintado: con la cabecera ya visible (aviso de carga, #1543) un estilo al final del documento
