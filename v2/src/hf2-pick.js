@@ -37,7 +37,7 @@
         var g = {}; r[1].forEach(function(x){ g[x.fund_group_id] = x; });
         r[0].forEach(function(f){
           var G = g[f.fund_group_id] || {};
-          TAX.by[f.isin] = { tipo: TIPO[norm(String(G.tipo_activo || "").replace(/_/g, " "))] || "", geo: GEO[norm(G.geografia)] || (G.geografia || ""), rf: G.categoria_rf || "", plazo: plazos(G.plazo),
+          TAX.by[f.isin] = { grupo: f.fund_group_id || "", tipo: TIPO[norm(String(G.tipo_activo || "").replace(/_/g, " "))] || "", geo: GEO[norm(G.geografia)] || (G.geografia || ""), rf: G.categoria_rf || "", plazo: plazos(G.plazo),
             srri: G.srri || null, car: list(G.caracteristicas_especiales), brokers: list(f.broker_disponible), dist: f.distribucion || "", gestora: G.gestora || "",
             clas: f.clasificacion_user || G.clasificacion_user_default || "", divisa: f.divisa ? String(f.divisa).toUpperCase() + (f.divisa_hedge_bool ? " cubierta" : "") : "",
             ter: num(f.ter_pct), cg: num(f.comision_gestion_pct), bmk: f.benchmark || "", aum: num(G.aum_meur), catms: G.categoria_morningstar || "", tema: G.tema_sector || "" };

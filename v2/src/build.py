@@ -273,7 +273,8 @@ rep("    const settings = data.settings || {};\n\n    if (!window.DATAPACK || !w
 # y lo que pasa se guarda en la base. Si Morningstar no contesta, lo guardado con su fecha; si no cuadra, marcado.
 # AL INSTANTE (encargo #1582): se pinta YA con lo guardado y la cola va DESPUÉS, en segundo plano; cuando llega algo
 # nuevo, la acción abierta (ficha, comparación o backtest) se repinta sola (__hfColaPendientes en el autoFlow).
-# El único aviso es el que sirve a Rafa, junto al fondo y en llano: «<fondo>: serie hasta el dd/mm/aaaa.»
+# El único aviso es el que sirve a Rafa, junto al fondo y en llano: «Fondo con datos hasta el dd/mm/aaaa» (encargo #1595:
+# antes iba a la franja de arriba). Solo se pide la cola de los ISIN: los índices IDX_* no están en Morningstar.
 rep("""      const f = store[isin] || (store[isin] = {meta: {}, rows: [], updatedAt: Date.now()});
       f.rows = rows; f.updatedAt = Date.now();
       fdSigMap().set(isin, fdSig(isin));
@@ -282,7 +283,9 @@ rep("""      const f = store[isin] || (store[isin] = {meta: {}, rows: [], update
       f.rows = rows; f.updatedAt = Date.now();
       fdSigMap().set(isin, fdSig(isin));
       dpSyncToDatapack();
-      if (window.hfColaAlDia) fdColaEnSegundoPlano(isin, f, nombre, rows);
+      // solo los ISIN: los índices IDX_* (Investing) y las carteras C-* no están en Morningstar (encargo #1595: pedirles
+      // la cola daba «no cuadra» / «serie hasta el …» con el nombre del índice a secas en la franja de arriba)
+      if (window.hfColaAlDia && /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(isin)) fdColaEnSegundoPlano(isin, f, nombre, rows);
 """)
 rep("""  const fdPending = new Map();
   function fdEnsureSeries(isin){""", """  const fdPending = new Map();
@@ -297,14 +300,9 @@ rep("""  const fdPending = new Map();
         f.updatedAt = Date.now();
         dpSyncToDatapack();                       // guarda (fuera del modo incrustado) y deja la serie completa en memoria
       }
-      const aviso = (est.estado === "guardada_sin_actualizar" || est.estado === "no_cuadra") && est.hasta
-        ? nombre + ": serie hasta el " + fdFmt(est.hasta) + "." : "";
-      const bar = $("fdDataMsg");
-      if (bar && aviso){
-        const ya = bar.dataset.serie ? bar.textContent.split(" · ").filter(x => x && x.indexOf(nombre + ":") !== 0) : [];
-        bar.textContent = ya.concat([aviso]).join(" · "); bar.dataset.serie = "1";
-        bar.style.background = "#FFF4DB"; bar.style.color = "#6B4A00"; bar.style.display = "flex";
-      }
+      // encargo #1595: el aviso ya NO va a la franja de arriba (a todo el ancho y con el nombre a secas parecía un fondo
+      // que nadie había pedido): la v2 lo enseña junto al fondo («Fondo con datos hasta el …», hf2.js serieAviso) al
+      // recibir hf:serie-al-dia; la franja queda para lo que impide usar la herramienta (no carga el repositorio).
       try{ window.dispatchEvent(new CustomEvent("hf:serie-al-dia", {detail: {isin, estado: est}})); }catch(_){ }
       return est;
     })();
