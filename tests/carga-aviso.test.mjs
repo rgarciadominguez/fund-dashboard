@@ -50,7 +50,10 @@ function navegador(){
   ok(pedidas.length === 4, "pide 4 páginas del repositorio al arrancar");
   ok(pedidas.map(p => /offset=(\d+)/.exec(p[0])[1]).join() === "0,200,400,600", "páginas de 200 en paralelo");
   ok(pedidas.every(p => p[0].startsWith(url + "/rest/v1/funds?select=") && p[1].headers.apikey === key), "cada una con la URL y la clave de la capa de datos");
-  ok(decodeURIComponent(pedidas[0][0]).includes("d0:rows->0->>date,d1:rows->-1->>date"), "mismas columnas que antes");
+  // encargo #1596: la fecha inicial y final ya no se leen de la serie (la base leía la serie entera de cada fondo: ~1 s por
+  // página y error 500 por tiempo); van en la ficha, meta.serieRango
+  ok(decodeURIComponent(pedidas[0][0]).includes("select=isin,updated_at,meta&"), "solo isin, updated_at y la ficha");
+  ok(!decodeURIComponent(pedidas[0][0]).includes("rows"), "el índice no lee series");
   ok(ctx.HFIDX.url(0) === pedidas[0][0], "fdLoadIndex pide con la misma URL");
   // recoger lo ya pedido: una sola vez por página
   ok(ctx.HFIDX.take(0) && !ctx.HFIDX.take(0), "cada página se recoge una vez");

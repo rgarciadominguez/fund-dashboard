@@ -22,17 +22,197 @@ html.hfEmbed #hfCarga{top:10px}
 @media (max-width:900px){#hfCarga{top:auto;bottom:18px}}
 @media (prefers-reduced-motion:reduce){#hfCarga .hfsp{animation-duration:2.4s}}
 </style>
+<script id="hf2-abrir">
+/* ═════════════ Abrir un fondo SIN esperar al índice (encargo #1596, sigue al #1582) ═════════════
+ * Antes, la ficha y la comparación (?action=fund|compare&isins=…, también incrustadas en el portal) esperaban al índice
+ * de los ~1.000 fondos, que pedía la fecha inicial y final de cada serie (rows->0 / rows->-1): la base leía la serie
+ * entera de los 1.000 fondos (~1 s por página de 200, a veces más de 3 s → error 500 por el límite de tiempo de la
+ * consulta). Ahora, desde <head>:
+ *   1) se piden SOLO los fondos que se abren, con su serie guardada (una petición), y se pinta con eso;
+ *   2) después, los índices de referencia que usa su ficha (meta.indiceSugerido) y el libre de riesgo del Sharpe;
+ *   3) el índice del buscador llega aparte, sin bloquear, y ya sin leer series (la fecha inicial y final van en la
+ *      ficha: meta.serieRango = {d0, d1}, que deja fund-analyzer, tools/funddash_rango.py).
+ * CACHÉ DEL NAVEGADOR (IndexedDB): la serie de cada fondo abierto se guarda en el navegador con su firma (updated_at +
+ * primera y última fila). Al volver a abrirlo se pide solo la firma (la base lee 2 filas de UN fondo, no la serie) y,
+ * si coincide, se pinta con lo guardado en el navegador sin descargar la serie. Si la base cambió (cola nueva, recálculo)
+ * se descarga entera. Además caduca a los CADUCA_DIAS días, por si un recálculo del histórico no tocara ni la primera ni
+ * la última fila. Cifras: las de la base, siempre; la caché solo evita bajarlas dos veces.
+ * Funciones puras exportadas para los tests (node): rango, isinsDeUrl, firma, vigente, refsDeMeta.
+ */
+(function (root) {
+  "use strict";
+  var ISIN_RE = /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/;
+  var CLAVE_RE = /^(?:[A-Z]{2}[A-Z0-9]{9}[0-9]|IDX_[A-Za-z0-9_]+)$/;   // las IDX_* distinguen mayúsculas (IDX_MSCI_ACWI_GROSS_Euro)
+  function clave(x) { var k = String(x || "").trim(); return /^IDX_/.test(k) ? k : k.toUpperCase(); }
+  var DB = "hf2-series", ST = "series", MAX_CACHE = 80, CADUCA_DIAS = 7, MAX_ABRIR = 10;
+  var RF_ISIN = "FR0000989626";   // libre de riesgo del Sharpe (el mismo de hf2.js y morningstar_daily.RF_ISIN)
+
+  function fecha(r) { var d = String((r && r.date) || "").slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : ""; }
+
+  /** {d0, d1}: primera y última fecha válidas de las filas guardadas (ascendentes). La misma regla que
+   *  tools/funddash_rango.rango en fund-analyzer. */
+  function rango(rows) {
+    var d0 = "", d1 = "", i;
+    rows = Array.isArray(rows) ? rows : [];
+    for (i = 0; i < rows.length && !d0; i++) d0 = fecha(rows[i]);
+    for (i = rows.length - 1; i >= 0 && !d1; i--) d1 = fecha(rows[i]);
+    return { d0: d0, d1: d1 };
+  }
+
+  /** ISIN (o IDX_*) que abre la URL: ?action=fund|compare|backtest&isins=A,B (sin repetidos, como mucho 10). */
+  function isinsDeUrl(search) {
+    var p; try { p = new URLSearchParams(search || ""); } catch (_) { return []; }
+    if (!/^(fund|compare|backtest)$/.test(p.get("action") || "")) return [];
+    var vistos = {}, out = [];
+    String(p.get("isins") || "").split(",").forEach(function (x) {
+      var k = clave(x);
+      if (CLAVE_RE.test(k) && !vistos[k] && out.length < MAX_ABRIR) { vistos[k] = 1; out.push(k); }
+    });
+    return out;
+  }
+
+  /** Firma de lo guardado en la base para un fondo: {updated_at, p: primera fila, u: última fila}. */
+  function firma(f) {
+    if (!f) return "";
+    return [String(f.updated_at || ""), JSON.stringify(f.p == null ? null : f.p), JSON.stringify(f.u == null ? null : f.u)].join("|");
+  }
+
+  /** ¿Vale la copia del navegador? Misma firma que la base, con serie, y de hace menos de CADUCA_DIAS días. */
+  function vigente(copia, firmaBase, ahora) {
+    return !!(copia && firmaBase && copia.firma === firmaBase && Array.isArray(copia.rows) && copia.rows.length >= 2
+      && (ahora - (copia.ts || 0)) < CADUCA_DIAS * 864e5);
+  }
+
+  /** Claves de los índices de referencia que pinta la v2 junto a estos fondos (meta.indiceSugerido o meta.benchmark,
+   *  lo elegido a mano manda) + el libre de riesgo. Solo claves que la base puede tener (ISIN o IDX_*). */
+  function refsDeMeta(metas) {
+    var out = {}, add = function (k) { k = clave(k); if (CLAVE_RE.test(k)) out[k] = 1; };
+    (metas || []).forEach(function (m) {
+      if (!m) return;
+      [m.indiceSugerido && m.indiceSugerido.spec, m.benchmark].forEach(function (spec) {
+        if (Array.isArray(spec)) { spec.forEach(function (x) { add(x && typeof x === "object" ? x.id : x); }); return; }   // [{id, peso}] elegido a mano
+        String(spec || "").split(/[,;+|\s]+/).forEach(function (parte) { add(String(parte).split(/[:=*@]/)[0]); });
+      });
+      var nombres = m.indiceSugerido && m.indiceSugerido.nombres;
+      if (nombres && typeof nombres === "object") Object.keys(nombres).forEach(add);
+    });
+    add(RF_ISIN);
+    return Object.keys(out);
+  }
+
+  // ---- IndexedDB (sin ella, o si falla, se baja de la base como siempre) ----
+  function idb() {
+    return new Promise(function (ok) {
+      try {
+        var rq = root.indexedDB.open(DB, 1);
+        rq.onupgradeneeded = function () { rq.result.createObjectStore(ST); };
+        rq.onsuccess = function () { ok(rq.result); };
+        rq.onerror = rq.onblocked = function () { ok(null); };
+      } catch (_) { ok(null); }
+    });
+  }
+  function leer(claves) {
+    return idb().then(function (db) {
+      if (!db) return {};
+      return new Promise(function (ok) {
+        var out = {}, n = claves.length;
+        if (!n) return ok(out);
+        try {
+          var st = db.transaction(ST, "readonly").objectStore(ST);
+          claves.forEach(function (k) {
+            var rq = st.get(k);
+            rq.onsuccess = function () { if (rq.result) out[k] = rq.result; if (--n === 0) ok(out); };
+            rq.onerror = function () { if (--n === 0) ok(out); };
+          });
+        } catch (_) { ok(out); }
+      });
+    });
+  }
+  function guardar(entradas) {
+    var ks = Object.keys(entradas); if (!ks.length) return Promise.resolve();
+    return idb().then(function (db) {
+      if (!db) return;
+      try {
+        var tx = db.transaction(ST, "readwrite"), st = tx.objectStore(ST);
+        ks.forEach(function (k) { st.put(entradas[k], k); });
+        // tope: se quitan las más viejas
+        var todas = [], cur = st.openCursor();
+        cur.onsuccess = function () {
+          var c = cur.result;
+          if (c) { todas.push([c.key, (c.value && c.value.ts) || 0]); c.continue(); return; }
+          if (todas.length > MAX_CACHE) todas.sort(function (a, b) { return a[1] - b[1]; }).slice(0, todas.length - MAX_CACHE).forEach(function (x) { st.delete(x[0]); });
+        };
+      } catch (e) { try { console.warn("[hf2-abrir] no se pudo guardar la caché del navegador", e); } catch (_) { } }
+    });
+  }
+
+  /** Trae de la base estos fondos con su serie; usa la copia del navegador si sigue vigente.
+   *  → {clave: {isin, meta, rows, updated_at, deCache}} (las que la base no tiene no salen). */
+  function cargar(claves, cfg) {
+    claves = (claves || []).filter(function (k) { return CLAVE_RE.test(k); });
+    if (!claves.length) return Promise.resolve({});
+    var H = { apikey: cfg.key, Authorization: "Bearer " + cfg.key };
+    var pedir = function (ks, conRows) {
+      if (!ks.length) return Promise.resolve([]);
+      var sel = "isin,updated_at,meta,p:rows->0,u:rows->-1" + (conRows ? ",rows" : "");
+      return fetch(cfg.url + "/rest/v1/funds?select=" + encodeURIComponent(sel) + "&isin=in.(" + ks.map(encodeURIComponent).join(",") + ")", { headers: H })
+        .then(function (r) { if (!r.ok) throw new Error("la base respondió " + r.status); return r.json(); });
+    };
+    var ahora = Date.now();
+    var copia = Promise.race([leer(claves).catch(function () { return {}; }), new Promise(function (ok) { setTimeout(function () { ok({}); }, 400); })]);
+    return copia.then(function (cache) {
+      var enCache = claves.filter(function (k) { return cache[k]; }), sinCache = claves.filter(function (k) { return !cache[k]; });
+      return Promise.all([pedir(sinCache, true), pedir(enCache, false)]).then(function (rs) {
+        var out = {}, nuevas = {}, faltan = [];
+        rs[0].forEach(function (f) { out[f.isin] = { isin: f.isin, meta: f.meta || {}, rows: f.rows || [], updated_at: f.updated_at, deCache: false }; nuevas[f.isin] = { firma: firma(f), rows: f.rows || [], ts: ahora }; });
+        rs[1].forEach(function (f) {
+          var c = cache[f.isin];
+          if (vigente(c, firma(f), ahora)) out[f.isin] = { isin: f.isin, meta: f.meta || {}, rows: c.rows, updated_at: f.updated_at, deCache: true };
+          else faltan.push(f.isin);
+        });
+        return pedir(faltan, true).then(function (r2) {
+          r2.forEach(function (f) { out[f.isin] = { isin: f.isin, meta: f.meta || {}, rows: f.rows || [], updated_at: f.updated_at, deCache: false }; nuevas[f.isin] = { firma: firma(f), rows: f.rows || [], ts: ahora }; });
+          Object.keys(nuevas).forEach(function (k) { if (!(nuevas[k].rows.length >= 2)) delete nuevas[k]; });
+          guardar(nuevas);   // sin esperar
+          return out;
+        });
+      });
+    });
+  }
+
+  var api = { rango: rango, isinsDeUrl: isinsDeUrl, firma: firma, vigente: vigente, refsDeMeta: refsDeMeta, cargar: cargar,
+              RF_ISIN: RF_ISIN, CADUCA_DIAS: CADUCA_DIAS, ISIN_RE: ISIN_RE };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.HFABRIR = api;
+})(typeof window !== "undefined" ? window : globalThis);
+</script>
 <script id="hfCargaIdx">
 (function(){
   /* repositorio de fondos: las 4 páginas salen YA, sin esperar al resto de la página (fdLoadIndex las recoge) */
   var U = "https://dcnvdaaexyuhqvyrrkob.supabase.co", K = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRjbnZkYWFleHl1aHF2eXJya29iIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQxOTQ1MDUsImV4cCI6MjA4OTc3MDUwNX0.MXp-zIRWIMfKfprSbzvIe3Z52o4swdNW2RK77SZHL-o"; /* filtro-secretos: ignorar (clave anon pública de Supabase, igual que SB_KEY) */
-  var SEL = "isin,updated_at,meta,d0:rows->0->>date,d1:rows->-1->>date";
+  /* encargo #1596: el índice ya NO pide rows->0 / rows->-1 (la base leía la serie entera de los ~1.000 fondos: ~1 s por
+     página y error 500 por tiempo); la fecha inicial y final van en la ficha (meta.serieRango, fund-analyzer). */
+  var SEL = "isin,updated_at,meta";
   var I = window.HFIDX = { url: function(off){ return U + "/rest/v1/funds?select=" + encodeURIComponent(SEL) + "&order=isin&limit=200&offset=" + off; }, pre: null };
-  try{
-    I.pre = [0, 1, 2, 3].map(function(k){
+  /* ficha o comparación (?action=…&isins=…): primero SOLO esos fondos con su serie, luego sus índices de referencia;
+     el índice del buscador sale después, sin quitarles ancho de banda (hf2-abrir.js) */
+  var AB = window.HFABRIR, abrir = AB ? AB.isinsDeUrl(location.search) : [];
+  if (abrir.length){
+    I.abrir = AB.cargar(abrir, { url: U, key: K }).catch(function(e){ try{ console.warn("[hf2-abrir] apertura directa", e); }catch(_){ } return {}; });
+    I.abrirRef = I.abrir.then(function(m){
+      var ya = {}; Object.keys(m).forEach(function(k){ ya[k] = 1; });
+      return AB.cargar(AB.refsDeMeta(Object.keys(m).map(function(k){ return m[k].meta; })).filter(function(k){ return !ya[k]; }), { url: U, key: K });
+    }).catch(function(){ return {}; });
+  }
+  function paginas(){
+    return [0, 1, 2, 3].map(function(k){
       return fetch(I.url(k * 200), { headers: { apikey: K, Authorization: "Bearer " + K } })
         .then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; });
     });
+  }
+  try{
+    if (I.abrir){ var pp = I.abrir.then(paginas); I.pre = [0, 1, 2, 3].map(function(k){ return pp.then(function(a){ return a[k]; }); }); }
+    else I.pre = paginas();
   }catch(_){ I.pre = null; }
   I.take = function(off){ var k = off / 200, p = I.pre && I.pre[k]; if (I.pre && p) I.pre[k] = null; return p || null; };
 
@@ -934,11 +1114,16 @@ html.hfEmbed .hf2-admin, html.hfEmbed [data-pdf-skip] { display: none !important
 </header>
 <div id="fdDataMsg" role="alert" style="display:none"></div>
 <script src="https://cdn.plot.ly/plotly-2.30.0.min.js"></script><style id="plotly.js-style-global"></style>
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-<!-- PDF deliverables: jsPDF + jspdf-autotable (legacy: html2canvas se mantiene por compatibilidad) -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+<script id="hfLibsDiferidas">
+window.addEventListener("load", function(){
+  ["https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js",
+   "https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js",
+   "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js",
+   "https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"].forEach(function(u){
+    var sc = document.createElement("script"); sc.src = u; sc.async = false; document.head.appendChild(sc);   // en orden: autotable va tras jspdf
+  });
+});
+</script>
 <!-- ════════════════════════════════════════════════════════
      DATAPACK DRAWER — panel lateral colapsable
      ════════════════════════════════════════════════════════ -->
@@ -14339,8 +14524,12 @@ async function mstDoSearch(){
           off += 800;
         }
         let maxd = "";
+        const sinRango = [];
         all.forEach(f => {
           if (!f || !f.isin) return;
+          const rg = (f.meta && f.meta.serieRango) || {};
+          if (!f.d1 && rg.d1){ f.d0 = rg.d0 || ""; f.d1 = rg.d1; }
+          else if (!f.d1) sinRango.push(f.isin);
           const cur = store[f.isin];
           const tiene = cur && cur.rows && cur.rows.length >= 2;
           const d1 = f.d1 ? String(f.d1).slice(0, 10) : "";
@@ -14358,6 +14547,7 @@ async function mstDoSearch(){
         });
         dpSyncToDatapack(); dpUpdateStats(); dpRenderFundsList();
         fdState("ok", all.length + " fondos" + (maxd ? " · datos hasta " + fdFmt(maxd) : ""));
+        if (sinRango.length) fdRangosQueFaltan(sinRango);
         return all.length;
       }catch(e){
         fdState("error", "No se ha podido cargar el repositorio de fondos (" + ((e && e.message) || "sin conexión") + ").");
@@ -14365,6 +14555,24 @@ async function mstDoSearch(){
       }
     })().finally(() => { fdIndexLoading = null; if (window.HFCarga) HFCarga.off('repo'); });
     return fdIndexLoading;
+  }
+  // fondos cuya ficha aún no trae meta.serieRango: su fecha inicial y final, leyendo la serie solo de esos (encargo #1596)
+  async function fdRangosQueFaltan(isins){
+    const sel = "isin,d0:rows->0->>date,d1:rows->-1->>date";
+    let n = 0;
+    for (let i = 0; i < isins.length; i += 50){
+      const lote = isins.slice(i, i + 50);
+      try{
+        const r = await sbFetch(SB_URL + "/rest/v1/funds?select=" + encodeURIComponent(sel) + "&isin=in.(" + lote.map(encodeURIComponent).join(",") + ")", {headers: SB_HDR()});
+        if (!r.ok) throw new Error("la nube respondió " + r.status);
+        (await r.json()).forEach(f => {
+          if (!f || !f.isin || !f.d1) return;
+          const lz = fdLazyMap().get(f.isin);
+          if (lz && !lz.d1){ lz.d0 = f.d0 ? String(f.d0).slice(0, 10) : ""; lz.d1 = String(f.d1).slice(0, 10); n++; }
+        });
+      }catch(e){ console.warn("[índice] fechas de " + lote.length + " fondos sin meta.serieRango", e); }
+    }
+    if (n){ dpSyncToDatapack(); dpUpdateStats(); dpRenderFundsList(); }
   }
   const fdPending = new Map();
   const fdColas = new Map();   // isin -> promesa de la cola de Morningstar (segundo plano, encargo #1582)
@@ -14437,6 +14645,22 @@ async function mstDoSearch(){
   window.__fdLoadIndex = fdLoadIndex;
   window.__fdSaveDirty = () => fdSaveDirty();
   window.__fdStore = store;
+  window.__fdPoner = function(m){   // {clave: {meta, rows}} de HFABRIR.cargar → memoria (encargo #1596)
+    let n = 0;
+    Object.keys(m || {}).forEach(k => {
+      const f = m[k];
+      if (!f || !Array.isArray(f.rows) || f.rows.length < 2) return;
+      const cur = store[k];
+      if (cur && cur.rows && cur.rows.length >= 2) return;            // ya estaba cargada: no se pisa
+      store[k] = {meta: f.meta || (cur && cur.meta) || {}, rows: f.rows, updatedAt: Date.now()};
+      fdLazyMap().set(k, window.HFABRIR ? HFABRIR.rango(f.rows) : {d0: "", d1: ""});
+      fdSigMap().set(k, fdSig(k));
+      n++;
+      if (window.hfColaAlDia && /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(k)) fdColaEnSegundoPlano(k, store[k], (f.meta && f.meta.name) || k, f.rows);
+    });
+    if (n) dpSyncToDatapack();
+    return n;
+  };
   window.__fdLazy = fdLazyMap;
   window.__fdEnsure = fdEnsureSeries;   // serie de un fondo del repositorio bajo demanda (libre de riesgo del Sharpe, encargo #1548)
   // escribe UN campo de la ficha (meta) de un fondo: lee la ficha de la nube, añade el campo y la devuelve; la serie no se toca
@@ -14498,6 +14722,7 @@ async function mstDoSearch(){
           const local = String(f.rows[nrows - 1].date).slice(0, 10);
           if (cur.length && nube > local){ await soloFicha(); }      // la nube va por delante: no se pisa su serie
           else {
+            if (window.HFABRIR){ f.meta = Object.assign({}, f.meta || {}, {serieRango: HFABRIR.rango(f.rows)}); }   // encargo #1596
             const r = await sbFetch(SB_URL + "/rest/v1/funds", {method: "POST", headers: SB_HDR(),
               body: JSON.stringify({isin, meta: f.meta || {}, rows: f.rows, updated_at: new Date().toISOString()})});
             if (!r.ok) throw new Error("la nube respondió " + r.status);
@@ -17214,7 +17439,7 @@ body.pdfExporting .pdfPairCard .pill {
     const t0 = Date.now();
     while (Date.now() - t0 < timeoutMs){
       try{ if (predicate()) return true; }catch(_){}
-      await new Promise(r=>setTimeout(r, 250));
+      await new Promise(r=>setTimeout(r, 50));
     }
     throw new Error("Timeout esperando: "+(label||"condición"));
   }
@@ -17428,7 +17653,7 @@ body.pdfExporting .pdfPairCard .pill {
 
     showStatus("Cargando ficha de "+isin+"…");
     switchToScreen("screen1");
-    await new Promise(r=>setTimeout(r, 400));
+    await new Promise(r=>setTimeout(r, 30));
 
     const parsed = await loadFundByIsinWithFallback(isin, "fund", null);
     if (!parsed || !Array.isArray(parsed.series) || parsed.series.length < 2){
@@ -17476,7 +17701,7 @@ body.pdfExporting .pdfPairCard .pill {
 
     showStatus("Cargando "+isins.length+" fondos para comparar…");
     switchToScreen("screen2");
-    await new Promise(r=>setTimeout(r, 400));
+    await new Promise(r=>setTimeout(r, 30));
 
     window.CMP.repoFunds = Array(10).fill(null);
     const loaded = [];
@@ -17527,7 +17752,7 @@ body.pdfExporting .pdfPairCard .pill {
 
     showStatus("Cargando "+isins.length+" fondos para backtest…");
     switchToScreen("screen3");
-    await new Promise(r=>setTimeout(r, 400));
+    await new Promise(r=>setTimeout(r, 30));
 
     // Reset BT state COMPLETELY before loading. Two reasons:
     //   (1) btUpdateSumUI sums ALL weights[], not just active ones, so any
@@ -17706,6 +17931,9 @@ body.pdfExporting .pdfPairCard .pill {
     showStatus("Esperando datapack…");
 
     try {
+      if (window.HFIDX && HFIDX.abrir && window.__fdPoner){   // encargo #1596: los fondos que se abren, ya pedidos desde <head>
+        try{ window.__fdPoner(await HFIDX.abrir); }catch(e){ log("apertura directa: " + ((e && e.message) || e) + "; se espera al índice"); }
+      }
       // Wait for DATAPACK fully populated (loaded flag + funds array non-empty).
       // gistAutoLoad fetches from Supabase async; "loaded" flag may flip true
       // before funds[] is repopulated by dpSyncToDatapack on certain code paths.
@@ -17726,10 +17954,20 @@ body.pdfExporting .pdfPairCard .pill {
         throw new Error("action desconocido: "+action);
       };
       let result = await correr();
+      // el portal quita su «Cargando…» en cuanto se ve el gráfico (antes, 2,5 s después) — encargo #1596
+      if (window.hfEmbedAviso && !exportPdf) window.hfEmbedAviso("listo", (window.STATE && window.STATE.sourceName) || "");
+      // repintados en fila (nunca dos a la vez): índices de referencia que llegan después y cola de Morningstar
+      let fila = Promise.resolve();
+      const repintar = (motivo) => { fila = fila.then(async () => {
+        log(motivo + ", se repinta");
+        try{ await correr(); }catch(e){ console.warn("[autoFlow] repintado: " + motivo, e); }
+      }); return fila; };
+      if (window.HFIDX && HFIDX.abrirRef && window.__fdPoner) HFIDX.abrirRef.then((m) => {
+        if (window.__fdPoner(m)) repintar("índices de referencia cargados");
+      });
       if (window.__hfColaPendientes) window.__hfColaPendientes().then(async (n) => {
         if (!n) return;
-        log("cola de Morningstar: " + n + " fondo(s) con días nuevos, se repinta");
-        try{ await correr(); }catch(e){ console.warn("[autoFlow] repintado tras la cola", e); }
+        repintar("cola de Morningstar: " + n + " fondo(s) con días nuevos");
       });
 
       // Wait for render to settle (Plotly + DOM)
@@ -17762,8 +18000,8 @@ body.pdfExporting .pdfPairCard .pill {
   function bootstrap(){
     const params = getParams();
     if (!params || !params.get("action")) return;
-    if (document.readyState === "complete") setTimeout(run, 800);
-    else window.addEventListener("load", () => setTimeout(run, 800));
+    if (document.readyState === "complete") setTimeout(run, 0);
+    else window.addEventListener("load", () => setTimeout(run, 0));
   }
   bootstrap();
 })();
