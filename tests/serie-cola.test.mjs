@@ -118,14 +118,14 @@ eq(["Euro", "EuroHedge", "EUR", "USD Hedged", "usd", "", "n.a."].map(c => C.divi
 
 // 8) el v2 construido lleva la cola enganchada a la apertura de un fondo y ya no promete el refresco nocturno
 const H = fs.readFileSync(new URL("../v2/index.html", import.meta.url), "utf8");
-ok(H.includes("window.hfColaAlDia(isin, f, {guardarMeta"), "enganchada en fdEnsureSeries");
+ok(H.includes("window.hfColaAlDia(isin, f, {})"), "enganchada en fdEnsureSeries, sin guardar nada (#1602)");
 // encargo #1582: se pinta con lo guardado ANTES de pedir la cola (segundo plano) y la acción abierta se repinta sola
 const ens = H.slice(H.indexOf("function fdEnsureSeries"), H.indexOf("window.__fdEnsureSeries = fdEnsureSeries"));
 ok(ens.indexOf("dpSyncToDatapack();") >= 0 && ens.indexOf("dpSyncToDatapack();") < ens.indexOf("fdColaEnSegundoPlano(isin"), "pinta antes de la cola");
 ok(!/await\s+window\.hfColaAlDia/.test(ens) && !/await\s+fdColaEnSegundoPlano/.test(ens), "la carga no espera a Morningstar");
 ok(H.includes("window.__hfColaPendientes().then"), "repintado de la acción cuando llega la cola");
-ok(/async function fdSaveDirty\(\)\{\s*let n = 0, err = 0;\s*if \(window\.HF_EMBED\) return \{n, err\};/.test(H), "incrustado: no intenta guardar en la nube");
-ok(/window\.__fdSaveMeta = async function\(isin, field, value\)\{\s*if \(window\.HF_EMBED\) return false;/.test(H), "incrustado: no marca la ficha");
+ok(/async function fdSaveDirty\(\)\{[^\n]*\n\s*return \{n: 0, err: 0\};\s*\}/.test(H), "la web no guarda en la base, incrustada o no (#1602)");
+ok(!H.includes("window.__fdSaveMeta"), "la web no marca la ficha (#1602)");
 // encargo #1595: el aviso va JUNTO AL FONDO y dice que es un fondo; nunca a la franja de arriba con el nombre a secas
 ok(!H.includes('": serie hasta el " + fdFmt(est.hasta) + "."') && !H.includes('bar.dataset.serie = "1"'), "la cola no escribe en la franja de arriba");
 ok(H.includes('"Fondo con datos hasta el " + dES('), "aviso en llano junto al fondo, sin motivo técnico");

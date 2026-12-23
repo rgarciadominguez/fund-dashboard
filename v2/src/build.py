@@ -42,19 +42,8 @@ rep("  window.mstBuildParsed = mstBuildParsed;\n", "  window.mstBuildParsed = ms
 rep("  window.__fdStore = store;\n", """  window.__fdStore = store;
   window.__fdLazy = fdLazyMap;
   window.__fdEnsure = fdEnsureSeries;   // serie de un fondo del repositorio bajo demanda (libre de riesgo del Sharpe, encargo #1548)
-  // escribe UN campo de la ficha (meta) de un fondo: lee la ficha de la nube, añade el campo y la devuelve; la serie no se toca
-  window.__fdSaveMeta = async function(isin, field, value){
-    const filtro = "/rest/v1/funds?isin=eq." + encodeURIComponent(isin);
-    const r0 = await sbFetch(SB_URL + filtro.replace("?", "?select=meta&"), {headers: SB_HDR()});
-    if (!r0.ok) throw new Error("la nube respondió " + r0.status);
-    const cur = await r0.json();
-    if (!cur.length) throw new Error("el fondo no está en el repositorio");
-    const meta = Object.assign({}, cur[0].meta || {}); meta[field] = value;
-    const r = await sbFetch(SB_URL + filtro, {method: "PATCH", headers: Object.assign(SB_HDR(), {"Prefer": "return=minimal"}), body: JSON.stringify({meta})});
-    if (!r.ok) throw new Error("la nube respondió " + r.status);
-    if (store[isin]){ store[isin].meta = meta; fdSigMap().set(isin, fdSig(isin)); }
-    return true;
-  };
+  // la v2 NO escribe la ficha (meta) de ningún fondo: ni el índice elegido (lo elige Rafa en el portal, #1599) ni la
+  // marca de la cola (la pone el servidor). Contrato de la base §1, encargo #1602: la web solo lee.
   window.__fdAddIsin = async function(isin, name, cur){   // alta en el repositorio de un fondo cargado desde Morningstar
     if (store[isin] && ((store[isin].rows || []).length >= 2 || fdIsLazy(isin))) return false;
     // ficha: el screener puede no responder (401 desde nov-2026); con tope y sin bloquear el alta
@@ -313,7 +302,7 @@ rep("""  const fdPending = new Map();
   function fdColaEnSegundoPlano(isin, f, nombre, rows){
     const pr = (async () => {
       let est;
-      try{ est = await window.hfColaAlDia(isin, f, {guardarMeta: (i, k, v) => window.__fdSaveMeta(i, k, v)}); }
+      try{ est = await window.hfColaAlDia(isin, f, {}); }   // en memoria: la web no guarda nada (#1602)
       catch(e){ est = {estado: "guardada_sin_actualizar", hasta: String(rows[rows.length - 1].date).slice(0, 10), motivo: (e && e.message) || "error"}; }
       (window.__hfSerieEstado = window.__hfSerieEstado || {})[isin] = est;
       if (est.estado === "actualizada"){
@@ -342,10 +331,6 @@ rep("""  async function fdSaveDirty(){
     let n = 0, err = 0;""", """  async function fdSaveDirty(){
     let n = 0, err = 0;
     if (window.HF_EMBED) return {n, err};""")
-rep("""  window.__fdSaveMeta = async function(isin, field, value){
-""", """  window.__fdSaveMeta = async function(isin, field, value){
-    if (window.HF_EMBED) return false;   // incrustado: solo lectura (encargo #1582)
-""")
 # la acción abierta se repinta sola cuando la cola trae días nuevos (una vez; la segunda pasada ya no pide nada)
 rep("""      let result;
       if (action === "fund") result = await actionFund(isins);
@@ -366,7 +351,20 @@ rep("""      let result;
       });
 """)
 rep('dpSetStatus("ok","Ya está en el repositorio: "+isin+". Se actualiza solo cada noche.");',
-    'dpSetStatus("ok","Ya está en el repositorio: "+isin+". Lo nuevo se pide a Morningstar al abrirlo.");')
+    'dpSetStatus("ok","Cargado en esta pestaña: "+isin+". La web no da de alta fondos en la base: lo hace el servidor.");')
+# LA WEB SOLO LEE (contrato de la base §1, encargo #1602): ni subir cambios ni borrar fondos de la base desde aquí
+rep("""      const res = await fdSaveDirty();
+      dpSetStatus(res.err?"warn":"ok", res.n+" fondo(s) con cambios guardados en la nube"+(res.err?" ("+res.err+" con error)":"")+".");""",
+    """      await fdSaveDirty();
+      dpSetStatus("info", "La web no guarda en la base de fondos: la pone al día el servidor (encargo #1602).");""")
+rep("""    if (!confirm("¿Eliminar " + isin + " del datapack?")) return;
+    fetch(SB_URL+"/rest/v1/funds?isin=eq."+encodeURIComponent(isin),{method:"DELETE",headers:SB_HDR()}).catch(function(e){console.warn(e);});
+    delete store[isin];
+    dpUpdateStats(); dpRenderFundsList(); dpSyncToDatapack();
+    dpSetStatus("ok", isin + " eliminado.");""", """    if (!confirm("¿Quitar " + isin + " de esta pestaña? La base de fondos no se toca.")) return;
+    delete store[isin];
+    dpUpdateStats(); dpRenderFundsList(); dpSyncToDatapack();
+    dpSetStatus("ok", isin + " quitado de esta pestaña (la base no se borra desde la web).");""")
 rep('n+" fondos. Las series se actualizan solas cada noche en el servidor."',
     'n+" fondos. Lo nuevo de cada serie se pide a Morningstar al abrir el fondo."')
 # ═══ VELOCIDAD (encargo #1596, sigue al #1582) ═══
@@ -408,11 +406,7 @@ rep("""  const fdPending = new Map();
   }
   const fdPending = new Map();
   const fdColas = new Map();""")
-# (b) la ficha guarda su rango cada vez que la v2 guarda la serie (fuera del modo incrustado)
-rep("""            const r = await sbFetch(SB_URL + "/rest/v1/funds", {method: "POST", headers: SB_HDR(),
-              body: JSON.stringify({isin, meta: f.meta || {}, rows: f.rows, updated_at: new Date().toISOString()})});""", """            if (window.HFABRIR){ f.meta = Object.assign({}, f.meta || {}, {serieRango: HFABRIR.rango(f.rows)}); }   // encargo #1596
-            const r = await sbFetch(SB_URL + "/rest/v1/funds", {method: "POST", headers: SB_HDR(),
-              body: JSON.stringify({isin, meta: f.meta || {}, rows: f.rows, updated_at: new Date().toISOString()})});""")
+# (b) [#1602] la v2 ya no guarda series: el rango de la ficha lo pone el servidor (funddash_rango)
 # (c) poner en memoria lo que trajo la apertura directa (hf2-abrir.js) sin esperar al índice
 rep("  window.__fdStore = store;\n", """  window.__fdStore = store;
   window.__fdPoner = function(m){   // {clave: {meta, rows}} de HFABRIR.cargar → memoria (encargo #1596)
@@ -500,4 +494,12 @@ assert skin, "no encuentro hf-skin"
 rep(skin.group(0), "")
 rep("</head>", skin.group(0) + '<style id="hf2-css">\n' + css + "\n</style>\n</head>")
 rep("</body>", '<script id="hf2-layer">\n' + js + "\n</script>\n</body>")
+# LA WEB SOLO LEE (contrato de la base §1, encargo #1602): fdSaveDirty ya no escribe nada en la base de fondos (antes
+# guardaba la ficha y la serie que hubiera cambiado en la pestaña; ahora lo hace solo el servidor, con su clave).
+_i = s.index("  async function fdSaveDirty(){")
+_fin = "\n    return {n, err};\n  }\n"
+_j = s.index(_fin, _i) + len(_fin)
+s = s[:_i] + "  async function fdSaveDirty(){   // la web NO escribe en la base de fondos (contrato §1, encargo #1602)\n    return {n: 0, err: 0};\n  }\n" + s[_j:]
+rep("el.innerHTML='✅ Sincronización automática activa (Supabase). Los cambios se guardan en la nube al instante.';",
+    "el.innerHTML='Solo lectura: la base de fondos la pone al día el servidor (encargo #1602).';")
 out = pathlib.Path(sys.argv[1]); out.write_text(s, encoding="utf-8"); print("ok", len(s))
