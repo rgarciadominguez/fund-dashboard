@@ -52,5 +52,5 @@ ok(html.includes("window.__fdPoner(await HFIDX.abrir)"), "el autoFlow usa la ape
 ok(!html.includes("setTimeout(run, 800)"), "sin la pausa de 800 ms al arrancar");
 ok(html.includes('window.hfEmbedAviso("listo"') && html.indexOf('window.hfEmbedAviso("listo"') < html.indexOf("setTimeout(r, 2500)"), "«listo» al portal en cuanto se ve el gráfico");
 ok(!/<script src="[^"]*(xlsx|jspdf|html2canvas)[^"]*"><\/script>/.test(html), "Excel y PDF ya no bloquean el primer gráfico");
-ok(html.includes("serieRango: HFABRIR.rango(f.rows)"), "al guardar una serie, la ficha lleva su rango");
+ok(!html.includes("serieRango: HFABRIR.rango(f.rows)"), "la v2 ya no guarda series: el rango lo pone el servidor (#1602)");
 console.log("v2-abrir: " + n + " comprobaciones OK");

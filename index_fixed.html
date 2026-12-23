@@ -468,7 +468,7 @@ ES0156572002"></textarea>
         <button class="btnGhost" id="dpExportJsonBtn" style="font-size:12px;padding:6px 12px">JSON</button>
         <label class="btnGhost" style="cursor:pointer;font-size:12px;padding:6px 12px">Importar <input type="file" id="dpImportFile" accept=".csv,.json" style="display:none"></label>
         <button class="btnGhost" id="dpCloudSyncBtn" style="font-size:12px;padding:6px 12px;color:#0a7d3a;border-color:#0a7d3a">🔄 Sincronizar nube</button>
-        <button class="btnGhost" id="dpClearAllBtn" style="font-size:12px;padding:6px 12px;color:#c00;border-color:#c00">🗑 Borrar todo</button>
+        <button class="btnGhost" id="dpClearAllBtn" style="font-size:12px;padding:6px 12px;color:#c00;border-color:#c00">Vaciar memoria</button>
       </div>
     </div>
 
@@ -13028,11 +13028,10 @@ async function mstDoSearch(){
   }
 
   window.dpDeleteFund = function(isin){
-    if (!confirm("¿Eliminar " + isin + " del datapack?")) return;
-    fetch(SB_URL+"/rest/v1/funds?isin=eq."+encodeURIComponent(isin),{method:"DELETE",headers:SB_HDR()}).catch(function(e){console.warn(e);});
+    if (!confirm("¿Quitar " + isin + " de esta pestaña? La base de fondos no se toca.")) return;
     delete store[isin];
     dpUpdateStats(); dpRenderFundsList(); dpSyncToDatapack();
-    dpSetStatus("ok", isin + " eliminado.");
+    dpSetStatus("ok", isin + " quitado de esta pestaña (la base no se borra desde la web).");
   };
 
   const DP_META_OPTS = {
@@ -13943,68 +13942,16 @@ async function mstDoSearch(){
   // ---- Panel UI helpers ----
   function sbUpdateInfo(){
     const el=$("dpGistInfo"); if(!el) return;
-    el.innerHTML='✅ Sincronización automática activa (Supabase). Los cambios se guardan en la nube al instante.';
+    el.innerHTML='Solo lectura: la base de fondos la pone al día el servidor (encargo #1602).';
   }
 
-  // ---- Save one fund to Supabase ----
-  async function sbSaveFund(isin){
-    const f = store[isin]; if(!f) return;
-    try{
-      await fetch(SB_URL+"/rest/v1/funds", {
-        method:"POST",
-        headers: SB_HDR(),
-        body: JSON.stringify({isin, meta:f.meta||{}, rows:f.rows||[], updated_at:new Date().toISOString()})
-      });
-    }catch(_){}
-  }
-
-  // ---- Save ALL funds (debounced) ----
-  function sbAutoSave(){
-    if(sbSaveTimer) clearTimeout(sbSaveTimer);
-    sbSaveTimer = setTimeout(async ()=>{
-      if(sbSaving) return;
-      sbSaving = true;
-      try{
-        const isins = Object.keys(store);
-        if(!isins.length){ sbSaving=false; return; }
-        // Upsert all funds in batches of 20
-        const batch = 20;
-        for(let i=0;i<isins.length;i+=batch){
-          const chunk = isins.slice(i,i+batch).map(isin=>({
-            isin, meta:store[isin]?.meta||{}, rows:store[isin]?.rows||[],
-            updated_at:new Date().toISOString()
-          }));
-          await fetch(SB_URL+"/rest/v1/funds", {
-            method:"POST", headers:SB_HDR(),
-            body:JSON.stringify(chunk)
-          });
-        }
-        sbUpdateInfo();
-      }catch(_){}
-      sbSaving=false;
-    }, 1500);
-  }
-
-  // ---- Manual upload ----
+  // ---- LA WEB SOLO LEE (contrato de la base de fondos §1, encargo #1602) ----
+  // La v1 ya no guarda nada en la base: antes cada cambio subía TODOS los fondos de la pestaña (fila entera, serie
+  // incluida) con la clave pública, y «Borrar TODOS» vaciaba la tabla. Lo guarda solo el servidor, con su clave.
+  async function sbSaveFund(isin){ return false; }
+  function sbAutoSave(){ if (sbSaveTimer) clearTimeout(sbSaveTimer); sbSaveTimer = null; }
   async function gistUpload(){
-    if(!Object.keys(store).length){ dpSetStatus("warn","No hay fondos para subir."); return; }
-    dpSetStatus("info","☁️ Subiendo a la nube…");
-    sbSaving=false;
-    if(sbSaveTimer) clearTimeout(sbSaveTimer);
-    sbSaving=true;
-    try{
-      const isins=Object.keys(store);
-      for(let i=0;i<isins.length;i+=20){
-        const chunk=isins.slice(i,i+20).map(isin=>({
-          isin, meta:store[isin]?.meta||{}, rows:store[isin]?.rows||[],
-          updated_at:new Date().toISOString()
-        }));
-        await fetch(SB_URL+"/rest/v1/funds",{method:"POST",headers:SB_HDR(),body:JSON.stringify(chunk)});
-      }
-      dpSetStatus("ok","☁️ "+isins.length+" fondos guardados en la nube.");
-      sbUpdateInfo();
-    }catch(e){ dpSetStatus("warn","Error: "+e.message); }
-    sbSaving=false;
+    dpSetStatus("info", "La web no guarda en la base de fondos: la pone al día el servidor (encargo #1602).");
   }
 
   // ---- Lectura de la tabla funds de Supabase (encargo #1272) ----
@@ -14128,14 +14075,13 @@ async function mstDoSearch(){
     wire("dpExportJsonBtn",   dpExportJson);
     wire("dpCloudSyncBtn",    async()=>{ await gistDownload(); await dpAutoFillSeries(); });
     wire("dpClearAllBtn", ()=>{
-      if(!confirm("¿Borrar TODOS los fondos del datapack?")) return;
-      fetch(SB_URL+"/rest/v1/funds?isin=not.is.null",{method:"DELETE",headers:SB_HDR()}).catch(function(e){console.warn(e);});
+      if(!confirm("¿Vaciar la memoria de esta pestaña? La base de fondos no se toca.")) return;
       Object.keys(store).forEach(k=>delete store[k]);
       if($("dpErrorBox")){ $("dpErrorBox").style.display="none"; $("dpErrorBox").innerHTML=""; }
       dpSetStat("dpStatErrors",0);
       dpSyncToDatapack();
       dpUpdateStats(); dpRenderFundsList();
-      dpSetStatus("ok","Datapack borrado.");
+      dpSetStatus("ok","Memoria de esta pestaña vaciada (la base no se borra desde la web).");
     });
     const importFile=$("dpImportFile");
     if(importFile) importFile.addEventListener("change",e=>dpImport(e.target.files?.[0]));

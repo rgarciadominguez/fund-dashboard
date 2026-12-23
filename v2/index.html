@@ -13547,11 +13547,10 @@ async function mstDoSearch(){
   }
 
   window.dpDeleteFund = function(isin){
-    if (!confirm("¿Eliminar " + isin + " del datapack?")) return;
-    fetch(SB_URL+"/rest/v1/funds?isin=eq."+encodeURIComponent(isin),{method:"DELETE",headers:SB_HDR()}).catch(function(e){console.warn(e);});
+    if (!confirm("¿Quitar " + isin + " de esta pestaña? La base de fondos no se toca.")) return;
     delete store[isin];
     dpUpdateStats(); dpRenderFundsList(); dpSyncToDatapack();
-    dpSetStatus("ok", isin + " eliminado.");
+    dpSetStatus("ok", isin + " quitado de esta pestaña (la base no se borra desde la web).");
   };
 
   const DP_META_OPTS = {
@@ -13819,7 +13818,7 @@ async function mstDoSearch(){
       const isin = isins[i];
       if($("dpQueueList")) $("dpQueueList").textContent = isin + " (" + (i+1) + "/" + isins.length + ")";
       if(store[isin]?.rows?.length || fdIsLazy(isin)){
-        dpSetStatus("ok","Ya está en el repositorio: "+isin+". Lo nuevo se pide a Morningstar al abrirlo.");
+        dpSetStatus("ok","Cargado en esta pestaña: "+isin+". La web no da de alta fondos en la base: lo hace el servidor.");
         continue;
       }
       dpSetStatus("info", `Procesando ${isin} (${i+1}/${isins.length})…`);
@@ -14579,7 +14578,7 @@ async function mstDoSearch(){
   function fdColaEnSegundoPlano(isin, f, nombre, rows){
     const pr = (async () => {
       let est;
-      try{ est = await window.hfColaAlDia(isin, f, {guardarMeta: (i, k, v) => window.__fdSaveMeta(i, k, v)}); }
+      try{ est = await window.hfColaAlDia(isin, f, {}); }   // en memoria: la web no guarda nada (#1602)
       catch(e){ est = {estado: "guardada_sin_actualizar", hasta: String(rows[rows.length - 1].date).slice(0, 10), motivo: (e && e.message) || "error"}; }
       (window.__hfSerieEstado = window.__hfSerieEstado || {})[isin] = est;
       if (est.estado === "actualizada"){
@@ -14663,20 +14662,8 @@ async function mstDoSearch(){
   };
   window.__fdLazy = fdLazyMap;
   window.__fdEnsure = fdEnsureSeries;   // serie de un fondo del repositorio bajo demanda (libre de riesgo del Sharpe, encargo #1548)
-  // escribe UN campo de la ficha (meta) de un fondo: lee la ficha de la nube, añade el campo y la devuelve; la serie no se toca
-  window.__fdSaveMeta = async function(isin, field, value){
-    if (window.HF_EMBED) return false;   // incrustado: solo lectura (encargo #1582)
-    const filtro = "/rest/v1/funds?isin=eq." + encodeURIComponent(isin);
-    const r0 = await sbFetch(SB_URL + filtro.replace("?", "?select=meta&"), {headers: SB_HDR()});
-    if (!r0.ok) throw new Error("la nube respondió " + r0.status);
-    const cur = await r0.json();
-    if (!cur.length) throw new Error("el fondo no está en el repositorio");
-    const meta = Object.assign({}, cur[0].meta || {}); meta[field] = value;
-    const r = await sbFetch(SB_URL + filtro, {method: "PATCH", headers: Object.assign(SB_HDR(), {"Prefer": "return=minimal"}), body: JSON.stringify({meta})});
-    if (!r.ok) throw new Error("la nube respondió " + r.status);
-    if (store[isin]){ store[isin].meta = meta; fdSigMap().set(isin, fdSig(isin)); }
-    return true;
-  };
+  // la v2 NO escribe la ficha (meta) de ningún fondo: ni el índice elegido (lo elige Rafa en el portal, #1599) ni la
+  // marca de la cola (la pone el servidor). Contrato de la base §1, encargo #1602: la web solo lee.
   window.__fdAddIsin = async function(isin, name, cur){   // alta en el repositorio de un fondo cargado desde Morningstar
     if (store[isin] && ((store[isin].rows || []).length >= 2 || fdIsLazy(isin))) return false;
     // ficha: el screener puede no responder (401 desde nov-2026); con tope y sin bloquear el alta
@@ -14698,47 +14685,14 @@ async function mstDoSearch(){
   };
 
   // Guarda SOLO los fondos cuya ficha o serie ha cambiado desde que se cargaron.
-  async function fdSaveDirty(){
-    let n = 0, err = 0;
-    if (window.HF_EMBED) return {n, err};
-    for (const isin of Object.keys(store)){
-      const f = store[isin]; if (!f) continue;
-      const sig = fdSig(isin), base = fdSigMap().get(isin);
-      if (base === sig) continue;
-      const filtro = "/rest/v1/funds?isin=eq." + encodeURIComponent(isin);
-      const soloFicha = async () => {
-        const r = await sbFetch(SB_URL + filtro, {method: "PATCH", headers: Object.assign(SB_HDR(), {"Prefer": "return=minimal"}),
-          body: JSON.stringify({meta: f.meta || {}, updated_at: new Date().toISOString()})});
-        if (!r.ok) throw new Error("la nube respondió " + r.status);
-      };
-      try{
-        const nrows = (f.rows || []).length;
-        if (fdIsLazy(isin)){ await soloFicha(); }                    // serie sin cargar: solo la ficha
-        else if (nrows < 2){ if (base === undefined) continue; await soloFicha(); }
-        else {
-          const r0 = await sbFetch(SB_URL + "/rest/v1/funds?select=isin,d1:rows->-1->>date&isin=eq." + encodeURIComponent(isin), {headers: SB_HDR()});
-          const cur = r0.ok ? await r0.json() : [];
-          const nube = (cur[0] && cur[0].d1) ? String(cur[0].d1).slice(0, 10) : "";
-          const local = String(f.rows[nrows - 1].date).slice(0, 10);
-          if (cur.length && nube > local){ await soloFicha(); }      // la nube va por delante: no se pisa su serie
-          else {
-            if (window.HFABRIR){ f.meta = Object.assign({}, f.meta || {}, {serieRango: HFABRIR.rango(f.rows)}); }   // encargo #1596
-            const r = await sbFetch(SB_URL + "/rest/v1/funds", {method: "POST", headers: SB_HDR(),
-              body: JSON.stringify({isin, meta: f.meta || {}, rows: f.rows, updated_at: new Date().toISOString()})});
-            if (!r.ok) throw new Error("la nube respondió " + r.status);
-          }
-        }
-        fdSigMap().set(isin, sig); n++;
-      }catch(e){ err++; console.warn("[nube] no se pudo guardar " + isin, e); }
-    }
-    if (err) fdState("error", "No se han podido guardar " + err + " fondo(s) en la nube. Los cambios siguen en esta pestaña.");
-    return {n, err};
+  async function fdSaveDirty(){   // la web NO escribe en la base de fondos (contrato §1, encargo #1602)
+    return {n: 0, err: 0};
   }
 
   // ---- Panel UI helpers ----
   function sbUpdateInfo(){
     const el=$("dpGistInfo"); if(!el) return;
-    el.innerHTML='✅ Sincronización automática activa (Supabase). Los cambios se guardan en la nube al instante.';
+    el.innerHTML='Solo lectura: la base de fondos la pone al día el servidor (encargo #1602).';
   }
 
   // ---- Save one fund to Supabase ----
@@ -14766,8 +14720,8 @@ async function mstDoSearch(){
     if(sbSaveTimer) clearTimeout(sbSaveTimer);
     sbSaving=true;
     try{
-      const res = await fdSaveDirty();
-      dpSetStatus(res.err?"warn":"ok", res.n+" fondo(s) con cambios guardados en la nube"+(res.err?" ("+res.err+" con error)":"")+".");
+      await fdSaveDirty();
+      dpSetStatus("info", "La web no guarda en la base de fondos: la pone al día el servidor (encargo #1602).");
       sbUpdateInfo();
     }catch(e){ dpSetStatus("warn","Error: "+e.message); }
     sbSaving=false;
@@ -19669,14 +19623,9 @@ body.pdfExporting .pdfPairCard .pill {
   function short(spec){ var c = parse(spec); if (!c.length) return "—"; if (c.length === 1) return nameOf(c[0].k); return c.map(function(x){ return x.w; }).join("/") + " " + c.map(function(x){ return nameOf(x.k).replace(/^Deuda eurozona /, "Gob. ").replace(/^MSCI /, ""); }).join("·"); }
 
   function bump(){ I.ver++; try{ window.HF2.state.C.sig = ""; window.HF2.state.F.sig = ""; if (window.HF2B) HF2B.state.sig = ""; }catch(_){ } }
-  /* guarda SOLO meta.benchmark: lee la ficha de la nube, añade el campo y la vuelve a escribir (sin tocar la serie) */
-  function persist(isin, spec){
-    if (!/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(isin) || !store()[isin] || typeof window.__fdSaveMeta !== "function"){ LOCAL[isin] = spec; bump(); return Promise.resolve(false); }
-    var val = toList(spec);
-    LOCAL[isin] = spec; bump();
-    return window.__fdSaveMeta(isin, "benchmark", val).then(function(){ delete LOCAL[isin]; bump(); return true; })
-      .catch(function(e){ console.warn("[índice] no se pudo guardar en la ficha de " + isin, e); return false; });
-  }
+  /* el índice elegido aquí vale para esta pestaña: la web ya no escribe meta.benchmark (contrato de la base §1, encargo
+     #1602). El que manda para todas las clases del fondo lo elige Rafa en el Catálogo del portal (#1599). */
+  function persist(isin, spec){ LOCAL[isin] = spec; bump(); return Promise.resolve(false); }
 
   /* ---------- series: una sola o mezcla con rebalanceo mensual ---------- */
   var CACHE = {};

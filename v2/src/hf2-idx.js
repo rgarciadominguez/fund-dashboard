@@ -95,14 +95,9 @@
   function short(spec){ var c = parse(spec); if (!c.length) return "—"; if (c.length === 1) return nameOf(c[0].k); return c.map(function(x){ return x.w; }).join("/") + " " + c.map(function(x){ return nameOf(x.k).replace(/^Deuda eurozona /, "Gob. ").replace(/^MSCI /, ""); }).join("·"); }
 
   function bump(){ I.ver++; try{ window.HF2.state.C.sig = ""; window.HF2.state.F.sig = ""; if (window.HF2B) HF2B.state.sig = ""; }catch(_){ } }
-  /* guarda SOLO meta.benchmark: lee la ficha de la nube, añade el campo y la vuelve a escribir (sin tocar la serie) */
-  function persist(isin, spec){
-    if (!/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(isin) || !store()[isin] || typeof window.__fdSaveMeta !== "function"){ LOCAL[isin] = spec; bump(); return Promise.resolve(false); }
-    var val = toList(spec);
-    LOCAL[isin] = spec; bump();
-    return window.__fdSaveMeta(isin, "benchmark", val).then(function(){ delete LOCAL[isin]; bump(); return true; })
-      .catch(function(e){ console.warn("[índice] no se pudo guardar en la ficha de " + isin, e); return false; });
-  }
+  /* el índice elegido aquí vale para esta pestaña: la web ya no escribe meta.benchmark (contrato de la base §1, encargo
+     #1602). El que manda para todas las clases del fondo lo elige Rafa en el Catálogo del portal (#1599). */
+  function persist(isin, spec){ LOCAL[isin] = spec; bump(); return Promise.resolve(false); }
 
   /* ---------- series: una sola o mezcla con rebalanceo mensual ---------- */
   var CACHE = {};
