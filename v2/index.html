@@ -19995,6 +19995,9 @@ body.pdfExporting .pdfPairCard .pill {
   "use strict";
   // Mismos valores que tools/funddash_refresh.py (SOLAPE_DIAS, TOL_*, MAX_SALTO) y tools/series_base.UMBRAL_DIAS.
   var HF_COLA = { umbral_dias: 3, solape_dias: 45, tol_mediana: 0.003, tol_punto: 0.01, min_dentro: 0.80, max_salto: 0.25 };
+  // Prueba de «serie con ruido» de la regla de repartos (tools/morningstar_daily.cociente_ruidoso, encargo #1609): mismas
+  // constantes que tests/repartos_casos.json (parametros.umbral_reparto y ventana_ruido; un test lo comprueba).
+  var HF_RUIDO = { umbral_reparto: 0.001, ventana_ruido: 10 };
   var CLAVE_ESTADO = "serieEstado";
 
   function fecha(r) { return String((r && r.date) || "").slice(0, 10); }
@@ -20003,6 +20006,18 @@ body.pdfExporting .pdfPairCard .pill {
   function vlPuro(r) { return r && r.vl != null ? num(r.vl) : valor(r); }
   function dias(a, b) { return Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86400000); }
   function restarDias(d, n) { return new Date(Date.parse(d + "T00:00:00Z") - n * 86400000).toISOString().slice(0, 10); }
+
+  function mediana(v) {
+    var s = v.slice().sort(function (a, b) { return a - b; }), n = s.length;
+    return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
+  }
+
+  /** ¿El cociente growth/VL se mueve más que el umbral en un día típico? = morningstar_daily.cociente_ruidoso. Pura. */
+  function hfCocienteRuidoso(cocientes) {
+    var cambios = [];
+    for (var i = 1; i < cocientes.length; i++) if (cocientes[i - 1]) cambios.push(Math.abs(cocientes[i] / cocientes[i - 1] - 1));
+    return cambios.length > 2 * HF_RUIDO.ventana_ruido && mediana(cambios) > HF_RUIDO.umbral_reparto;
+  }
 
   /** ¿Hay que pedir la cola? Último dato con más de umbral_dias días. Pura. */
   function hfColaVieja(rows, hoy) {
@@ -20040,9 +20055,12 @@ body.pdfExporting .pdfPairCard .pill {
       if (prev && Math.abs(nuevos[i][1] / prev - 1) > HF_COLA.max_salto) return { estado: "no_cuadra", filas: [], motivo: "salto del " + Math.round(Math.abs(nuevos[i][1] / prev - 1) * 100) + " % el " + nuevos[i][0] + " (posible split u otro security)" };
       prev = nuevos[i][1];
     }
-    // 3) rentabilidad total: growth en las fechas del VL, anclada al valor guardado del último dato
+    // 3) rentabilidad total: growth en las fechas del VL, anclada al valor guardado del último dato. Si el cociente
+    //    growth/VL del tramo pedido es RUIDOSO (ETF/ETC, encargo #1609), la regla de repartos no mete ningún salto en
+    //    la cola (sus últimos puntos no deciden): VL × factor guardado, lo mismo que escribe funddash_refresh.
     var gm = {}; (growth || []).forEach(function (g) { if (num(g[1])) gm[g[0]] = g[1]; });
-    var v0 = valor(ultima), g0 = gm[ult], conGrowth = !!g0 && nuevos.every(function (p) { return gm[p[0]]; });
+    var cg = []; price.forEach(function (p) { if (gm[p[0]] && num(p[1]) && p[0] >= "1999-01-01") cg.push(gm[p[0]] / p[1]); });
+    var v0 = valor(ultima), g0 = gm[ult], conGrowth = !!g0 && !hfCocienteRuidoso(cg) && nuevos.every(function (p) { return gm[p[0]]; });
     var k0 = vlPuro(ultima) ? v0 / vlPuro(ultima) : 1;                       // sin growth: VL × factor guardado
     var conVl = rows.slice(-50).some(function (r) { return r && r.vl != null; });
     var conFreq = rows.slice(-50).some(function (r) { return r && "freq" in r; });
@@ -20130,7 +20148,7 @@ body.pdfExporting .pdfPairCard .pill {
     return { estado: "actualizada", hasta: fecha(f.rows[f.rows.length - 1]), motivo: d.motivo };
   }
 
-  var api = { HF_COLA: HF_COLA, divisaIso: divisaIso, hfColaVieja: hfColaVieja, hfColaDecidir: hfColaDecidir, hfColaAlDia: hfColaAlDia };
+  var api = { HF_COLA: HF_COLA, HF_RUIDO: HF_RUIDO, hfCocienteRuidoso: hfCocienteRuidoso, divisaIso: divisaIso, hfColaVieja: hfColaVieja, hfColaDecidir: hfColaDecidir, hfColaAlDia: hfColaAlDia };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else { root.hfColaAlDia = hfColaAlDia; root.__hfCola = api; }
 })(typeof window !== "undefined" ? window : this);

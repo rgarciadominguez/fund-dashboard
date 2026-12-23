@@ -57,6 +57,20 @@ eq(r.filas[9], { date: "2026-12-20", freq: "daily", value: Math.round(2 * 149 * 
 // sin growth: VL × factor guardado (como las métricas: mejor el VL que nada)
 eq(C.hfColaDecidir(gRep, price, []).filas[9].value, 298, "sin growth");
 
+// 6b) encargo #1609: ETF/ETC con ruido diario en growth (el cociente growth/VL baila ±0,5 % cada día). La regla de
+// repartos no mete saltos en la cola de una serie ruidosa: VL × factor guardado, como funddash_refresh; sin el baile.
+const CASOS = JSON.parse(fs.readFileSync(new URL("./repartos_casos.json", import.meta.url), "utf8"));
+eq(C.HF_RUIDO, { umbral_reparto: CASOS.parametros.umbral_reparto, ventana_ruido: CASOS.parametros.ventana_ruido },
+   "prueba de ruido con las constantes de la regla de fund-analyzer");
+const gRuido = price.map(([d, v], i) => [d, 10 * v * (i % 2 ? 1.005 : 0.995)]);
+ok(C.hfCocienteRuidoso(price.map(([d, v], i) => gRuido[i][1] / v)), "cociente que baila cada día = ruidoso");
+ok(!C.hfCocienteRuidoso(price.map(([d, v]) => 10 * (d > "2026-12-15" ? 1.01 : 1))), "un reparto suelto no es ruido");
+ok(!C.hfCocienteRuidoso([1, 1.01, 1, 1.01]), "con menos de 21 cambios no se puede decir: limpia");
+r = C.hfColaDecidir(gRep, price, gRuido);
+eq(r.filas.map(f => f.value), price.slice(20).map(([, v]) => 2 * v), "ruidosa: VL × factor guardado, sin el baile");
+// y una de reparto limpia sigue con growth (arriba, 6): el salto del 16-dic entra
+eq(C.hfColaDecidir(gRep, price, growth).filas[9].value, Math.round(2 * 149 * 1.01 * 1e4) / 1e4, "limpia: con el reparto");
+
 // 7) hfColaAlDia: guarda, marca y Morningstar caído
 const fondo = () => ({ meta: { currency: "EUR", name: "X" }, rows: guard.slice() });
 const bajar = (p, g) => async (tipo) => (tipo === "price" ? p : g);
