@@ -1,7 +1,8 @@
 // Encargo #1602 (contrato de la base de fondos §1): la web del fund-dashboard SOLO LEE la base de fondos (tabla funds).
 // Ni la v2 (v2/index.html, que sale de v2/src/build.py) ni la v1 (index_fixed.html) hacen POST/PATCH/PUT/DELETE a
 // /rest/v1/funds, ni existe __fdSaveMeta, ni «Borrar TODOS». Lo que sí queda: guardar análisis propios (tabla
-// analyses) y el alta de un índice en el servidor local (/api/index/add), que no son la base de fondos.
+// analyses), el alta de un índice en el servidor local (/api/index/add) y el «pedir alta» (tabla pedidos, #1612), que no
+// son la base de fondos.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
@@ -14,7 +15,8 @@ function escriturasAFunds(html) {
   let m;
   while ((m = re.exec(html))) {
     const antes = html.slice(Math.max(0, m.index - 400), m.index);
-    if (/rest\/v1\/analyses|\/api\/index\/add/.test(antes)) continue;
+    // la tabla `pedidos` (encargo #1612) no es la base de fondos: la v2 solo deja ahí el ISIN que pide dar de alta
+    if (/rest\/v1\/analyses|\/api\/index\/add|rest\/v1\/pedidos/.test(antes)) continue;
     out.push(html.slice(Math.max(0, m.index - 120), m.index + 40).replace(/\s+/g, " "));
   }
   return out;

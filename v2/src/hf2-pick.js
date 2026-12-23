@@ -197,11 +197,25 @@
     var L = $("hf2PkL"); if (!L) return;
     Array.prototype.forEach.call(L.querySelectorAll(".row"), function(e){ var on = Number(e.dataset.i) === P.act; e.classList.toggle("act", on); if (on && scroll) e.scrollIntoView({ block: "nearest" }); });
   }
+  /* «Pedir alta» (encargo #1612): un fondo que solo está en Morningstar se pide a la base; esa noche lo da de alta el servidor. */
+  var PEDIDAS = {};
+  var PEDIR_TXT = { pedida: "Alta pedida: estará en la base mañana", sin_tabla: "Aún no se puede pedir desde aquí: pídelo en el portal", error: "No se pudo pedir; prueba más tarde", busy: "Pidiendo…" };
+  function pedirHtml(isin){
+    if (!ISIN_RE.test(String(isin || ""))) return "";
+    var e = PEDIDAS[isin];
+    return e ? ' <small class="pedida">' + esc(PEDIR_TXT[e] || "") + "</small>" : ' <button type="button" class="lnk pedir" data-pedir="' + esc(isin) + '">Pedir alta</button>';
+  }
+  function pedir(isin){
+    if (PEDIDAS[isin] || typeof window.__fdPedirAlta !== "function") return;
+    PEDIDAS[isin] = "busy"; render(true);
+    window.__fdPedirAlta(isin).then(function(r){ PEDIDAS[isin] = r; }, function(e){ console.warn("[buscador] pedir alta " + isin, e); PEDIDAS[isin] = "error"; })
+      .then(function(){ render(true); });
+  }
   function rowHtml(it, i){
     var picked = P.picked.some(function(x){ return x.isin === it.isin; });
     var badge = it.clas ? '<em class="cl cl-' + norm(it.clas) + '">' + esc(it.clas) + "</em>" : "";
     var tags = [it.tipo, it.geo].filter(Boolean).join(" · ");
-    var right = it.src === "mst" ? '<span class="ms">Morningstar</span>' : (it.loaded ? '<span class="ld">Ya añadido</span>' : '<span class="dt">desde ' + esc(String(it.d0).slice(0, 4)) + " · dato " + esc(dES(it.d1).slice(0, 5)) + "</span>");
+    var right = it.src === "mst" ? '<span class="ms">Morningstar</span>' + pedirHtml(it.isin) : (it.loaded ? '<span class="ld">Ya añadido</span>' : '<span class="dt">desde ' + esc(String(it.d0).slice(0, 4)) + " · dato " + esc(dES(it.d1).slice(0, 5)) + "</span>");
     return '<div class="row' + (picked ? " on" : "") + (it.loaded ? " dis" : "") + '" data-i="' + i + '" role="option" aria-selected="' + (picked ? "true" : "false") + '">' +
       (P.multi ? '<i class="ck" aria-hidden="true"></i>' : "") + '<div class="nm"><b>' + esc(it.name) + "</b>" + badge + "<small>" + esc([it.sub, it.isin].filter(Boolean).join(" · ")) + "</small></div>" +
       '<div class="tg">' + esc(tags) + "</div>" + right + "</div>";
@@ -257,6 +271,7 @@
     L.innerHTML = html; P.vis = vis; if (P.act >= vis.length) P.act = Math.max(0, vis.length - 1);
     if (keepScroll) L.scrollTop = top;
     Array.prototype.forEach.call(L.querySelectorAll(".row"), function(e){ e.addEventListener("click", function(){ P.act = Number(e.dataset.i); choose(P.vis[P.act]); }); });
+    Array.prototype.forEach.call(L.querySelectorAll("[data-pedir]"), function(b){ b.addEventListener("click", function(ev){ ev.stopPropagation(); pedir(b.dataset.pedir); }); });
     var all = $("hf2PkAll"); if (all) all.addEventListener("click", function(){ P.limit += 200; render(true); });
     paintActive(false);
     var go = $("hf2PkGo"), n = P.picked.length;
