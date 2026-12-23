@@ -126,6 +126,18 @@ f = fondo(); marcas = [];
 e = await C.hfColaAlDia("IDX_X", f, { hoy: "2026-12-21", guardarMeta, bajar: bajar([], []) });
 eq([e.estado, e.hasta, marcas], ["guardada_sin_actualizar", "2026-12-10", []], "sin datos recientes: sin marca");
 
+// 7b) fondo cerrado del registro de fund-analyzer (config/clases_cerradas.json, encargo #1654): no se pide nada a
+// Morningstar, no se marca nada y el motivo es la frase llana para la ficha; la marca derivada (sin `estado`) no cuenta
+const FRASE = "Fondo fusionado en «Vontobel Fund - European Equity Income Plus» el 13/11/2026: su serie acaba ahí y ya no se actualiza.";
+f = fondo(); f.meta.serieEstado = { cerrada: true, estado: "fusionado", desde: "2026-12-10", motivo: FRASE, fuente: "Informe anual" };
+marcas = [];
+e = await C.hfColaAlDia("LU0153585137", f, { hoy: "2026-12-23", guardarMeta, bajar: async () => { throw new Error("no debía pedirse"); } });
+eq([e.estado, e.hasta, e.motivo, f.rows.length, marcas], ["cerrada", "2026-12-10", FRASE, 40, []], "cerrado: la frase, sin pedir ni marcar");
+ok(C.hfFondoCerrado(f.meta) && !C.hfFondoCerrado({ serieEstado: { cerrada: true, desde: "2026-09-17", motivo: "Morningstar no publica datos posteriores al 2026-09-17" } }), "la marca derivada no es la del registro");
+f = fondo(); f.meta.serieEstado = { cerrada: true, desde: "2026-12-10", motivo: "Morningstar no publica datos posteriores al 2026-12-10" };
+e = await C.hfColaAlDia("ES0000000001", f, { hoy: "2026-12-21", guardarMeta, bajar: bajar([], []) });
+eq(e.estado, "guardada_sin_actualizar", "marca derivada: el aviso de siempre");
+
 // divisa de la ficha como la guarda el dashboard (mismos casos que funddash_refresh.norm_ccy)
 eq(["Euro", "EuroHedge", "EUR", "USD Hedged", "usd", "", "n.a."].map(c => C.divisaIso({ currency: c })),
    ["EUR", "EUR", "EUR", "USD", "USD", null, null], "etiquetas de divisa");
@@ -145,6 +157,7 @@ ok(!H.includes('": serie hasta el " + fdFmt(est.hasta) + "."') && !H.includes('b
 ok(H.includes('"Fondo con datos hasta el " + dES('), "aviso en llano junto al fondo, sin motivo técnico");
 ok(H.includes('if (window.hfColaAlDia && /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(isin)) fdColaEnSegundoPlano('), "solo se pide la cola de los ISIN (no de los índices IDX_*)");
 ok(H.includes("root.hfColaAlDia = hfColaAlDia"), "hf2-cola.js dentro del v2");
+ok(H.includes('if (e && e.estado === "cerrada" && e.motivo) return e.motivo;'), "la ficha y la comparación enseñan la frase del fondo cerrado (#1654)");
 ok(/html\.hfEmbed header\.hfTop/.test(H) && !/html\.hfEmbed[^{]*#fdDataMsg/.test(H), "la franja de avisos no se oculta incrustado");
 ok(!/cada noche/.test(H.slice(H.indexOf("function fdEnsureSeries"))) , "sin «cada noche» en la carga");
 
