@@ -16,7 +16,7 @@ ok(at('<script id="hfCargaIdx">') < at('<link rel="stylesheet" href="https://fon
 ok(at('<script id="hfCargaIdx">') < head, "el script de arranque está en <head>");
 for (const id of ['id="hf-skin"', 'id="hf2-css"', 'id="hfCargaCss"']) ok(at("<style " + id) < head, id + " va en <head> (sin él la cabecera pinta sin estilo)");
 ok(at('<div id="hfCarga"') > head && at('<div id="hfCarga"') < at('<header class="hfTop">'), "el aviso va justo antes de la cabecera");
-for (const lib of ["plotly-2.30.0.min.js", "xlsx@0.18.5", "html2canvas.min.js", "jspdf.umd.min.js", "jspdf.plugin.autotable.min.js"]) {
+for (const lib of ["plotly-cartesian-2.30.0.min.js", "xlsx@0.18.5", "html2canvas.min.js", "jspdf.umd.min.js", "jspdf.plugin.autotable.min.js"]) {
   const i = H.indexOf(lib); ok(i > at('</header>'), lib + " ya no bloquea el pintado desde <head>");
 }
 ok(at('id="hf2-layer"') > at("jspdf.plugin.autotable.min.js"), "la capa HF2 se ejecuta con las librerías ya cargadas");

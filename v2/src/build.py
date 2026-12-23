@@ -426,11 +426,12 @@ rep("  window.__fdStore = store;\n", """  window.__fdStore = store;
     return n;
   };
 """)
-# (d) el autoFlow arranca al cargar la página (antes, +800 ms), no espera al índice si ya tiene los fondos que abre,
-#     sondea cada 50 ms (antes 250) y cambia de pestaña sin la pausa de 400 ms
+# (d) el autoFlow arranca con la página lista (antes, al terminar de cargar todo y +800 ms; encargo #1610: con
+#     DOMContentLoaded, ~0,35 s antes en frío: Plotly es un <script> síncrono anterior, ya está), no espera al índice si
+#     ya tiene los fondos que abre, sondea cada 50 ms (antes 250) y cambia de pestaña sin la pausa de 400 ms
 rep("""    if (document.readyState === "complete") setTimeout(run, 800);
-    else window.addEventListener("load", () => setTimeout(run, 800));""", """    if (document.readyState === "complete") setTimeout(run, 0);
-    else window.addEventListener("load", () => setTimeout(run, 0));""")
+    else window.addEventListener("load", () => setTimeout(run, 800));""", """    if (document.readyState !== "loading") setTimeout(run, 0);
+    else document.addEventListener("DOMContentLoaded", () => setTimeout(run, 0));   // encargo #1610: antes, con load""")
 rep("""      try{ if (predicate()) return true; }catch(_){}
       await new Promise(r=>setTimeout(r, 250));""", """      try{ if (predicate()) return true; }catch(_){}
       await new Promise(r=>setTimeout(r, 50));""")
@@ -464,16 +465,124 @@ rep("""      let result = await correr();
         repintar("cola de Morningstar: " + n + " fondo(s) con días nuevos");
       });
 """)
+# ═══ VELOCIDAD 2 (encargo #1610, sigue al #1596): primero lo que se ve ═══
+# La ficha nueva (hf2) es lo que se ve; la vista clásica (#screen1 > * fuera de #hf2Fund) está fuera de pantalla y solo
+# sirve para «Más análisis», PDF y análisis guardados. Antes, al abrir una ficha, la clásica se dibujaba TRES veces
+# (computeAndRender con rolling 1 año, el change del selector y otra vez con 5 años: ~0,9 s) y la nueva salía después,
+# en el siguiente tick de 300 ms. Ahora: (1) se pinta la nueva, (2) se deja pintar al navegador y se avisa al portal
+# («listo») y (3) la clásica UNA vez, ya con el rolling de 5 años. Mismo estado final, mismas cifras.
+# En la comparación, la nueva se pinta en cuanto cmpHandleInputs deja las series (sin esperar al tick).
+rep("""      computeAndRender = function(){ try{ document.body.dataset.s1 = "1"; }catch(_){ }
+        try{""", """      var s1Cabecera = HF.s1Cabecera = function(){ try{ document.body.dataset.s1 = "1"; }catch(_){ }   // encargo #1610: la usa el autoFlow antes de pintar la ficha nueva
+        try{""")
+rep("""        }catch(_){ } var r = _car.apply(this, arguments); try{ if (typeof resizePlotsIn==="function") setTimeout(function(){ resizePlotsIn("screen1"); }, 60); }catch(_){ } return r; };""",
+    """        }catch(_){ } };
+      computeAndRender = function(){ s1Cabecera(); var r = _car.apply(this, arguments); try{ if (typeof resizePlotsIn==="function") setTimeout(function(){ resizePlotsIn("screen1"); }, 60); }catch(_){ } return r; };""")
+rep("""  function switchToScreen(screenId){""", """  // encargo #1610: deja que el navegador pinte lo ya dibujado (rAF + tarea; con tope por si la pestaña está oculta y no
+  // hay rAF) y avisa una vez: evento hf-primer-grafico (librerías diferidas) y «listo» al portal si va incrustada
+  let _primero = false;
+  async function primerPintado(){
+    await new Promise(r => { let ok = false; const fin = () => { if (!ok){ ok = true; setTimeout(r, 0); } };
+      try{ requestAnimationFrame(fin); }catch(_){} setTimeout(fin, 100); });
+    if (_primero) return; _primero = true;
+    window.__hfPrimerGrafico = true;
+    try{ document.dispatchEvent(new Event("hf-primer-grafico")); }catch(_){}
+    const p = getParams(), pdf = p && ["1","true","yes"].includes(String(p.get("exportPdf") || "").toLowerCase());
+    if (window.hfEmbedAviso && !pdf) window.hfEmbedAviso("listo", (window.STATE && window.STATE.sourceName) || "");
+  }
+  // la vista que se ve (hf2) en cuanto hay datos, sin esperar a su tick de 300 ms
+  async function pintarVistaNueva(){
+    if (!(window.HF2 && HF2.tick)) return;
+    try{ HF2.tick(); }catch(e){ console.warn("[autoFlow] vista nueva", e); }
+    await primerPintado();
+  }
+
+  function switchToScreen(screenId){""")
+rep("""    if (typeof renderQuality === "function") renderQuality();
+    if (typeof computeAndRender === "function") await computeAndRender();
+
+    // [autoflow] Forzar rolling 5 años (60 meses).
+    const _rollWinEl = document.getElementById("rollWin");
+    if (_rollWinEl){
+      _rollWinEl.value = "60";
+      try{ _rollWinEl.dispatchEvent(new Event("change", {bubbles:true})); }catch(_){}
+      try{ if (typeof computeAndRender === "function") await computeAndRender(); }catch(_){}
+    }
+""", """    // [autoflow] Forzar rolling 5 años (60 meses), ya antes del único dibujo de la vista clásica (encargo #1610)
+    const _rollWinEl = document.getElementById("rollWin");
+    if (_rollWinEl) _rollWinEl.value = "60";
+    // primero la ficha que se ve; después, ya en pantalla, la vista clásica (encargo #1610)
+    if (window.HF && HF.s1Cabecera){ HF.s1Cabecera(); await pintarVistaNueva(); }
+    if (typeof renderQuality === "function") renderQuality();
+    if (typeof computeAndRender === "function") await computeAndRender();
+""")
+# En la comparación, la vista nueva se pinta dentro de cmpHandleInputs en cuanto están las series, el periodo común y la
+# info de cada hueco (HF.cmpInfo, la primera mitad de HF.cmpAfter), antes de los gráficos clásicos ocultos; el resto
+# (lista de fondos, leyendas) sigue tras ellos como antes. Solo cuando lo pide el autoFlow (window.__hfAntesDeClasica).
+rep("""  HF.cmpAfter = function(){
+    if (!window.CMP) return;
+    var slots = CMP.fundSlots || [];
+    CMP.funds.forEach(function(f, k){ var s = slots[k]; if (s===undefined) return; try{ slotInfo[s] = infoFrom(f, slotSource(s)); }catch(_){} });
+    document.body.dataset.cmp = CMP.funds.length ? "1" : "0";
+    renderFunds();""", """  HF.cmpInfo = function(){   // info de cada hueco con fondo (la lee la vista nueva); encargo #1610
+    if (!window.CMP) return;
+    var slots = CMP.fundSlots || [];
+    CMP.funds.forEach(function(f, k){ var s = slots[k]; if (s===undefined) return; try{ slotInfo[s] = infoFrom(f, slotSource(s)); }catch(_){} });
+    document.body.dataset.cmp = CMP.funds.length ? "1" : "0";
+  };
+  HF.cmpAfter = function(){
+    if (!window.CMP) return;
+    HF.cmpInfo();
+    renderFunds();""")
+rep("""    // auto-render if ready
+    renderCmpGrowth();""", """    // encargo #1610: al abrir una comparación (autoFlow), primero la vista nueva (lo que se ve) y después la clásica
+    if (window.__hfAntesDeClasica){
+      const antes = window.__hfAntesDeClasica; window.__hfAntesDeClasica = null;
+      try{ if (window.HF && HF.cmpInfo) HF.cmpInfo(); await antes(); }catch(e){ console.warn("[HF] vista nueva primero", e); }
+    }
+    // auto-render if ready
+    renderCmpGrowth();""")
+rep("""    await cmpHandleInputs();
+
+    // [autoflow] Rolling: 5y por defecto, 3y si el histórico común no llega.""", """    window.__hfAntesDeClasica = pintarVistaNueva;   // encargo #1610: la comparación que se ve, antes que la clásica
+    await cmpHandleInputs();
+    window.__hfAntesDeClasica = null;
+    await pintarVistaNueva();   // si cmpHandleInputs salió antes (sin fondos), sin esperar al tick de 300 ms
+
+    // [autoflow] Rolling: 5y por defecto, 3y si el histórico común no llega.""")
+rep("""        await exportPdfFromScreen(result.screenId, filename);""", """        if (window.HFLibs) await HFLibs.cargar();   // encargo #1610: Excel/PDF se cargan tras el primer gráfico
+        await exportPdfFromScreen(result.screenId, filename);""")
+
 # (e) las librerías de Excel y PDF ya no bloquean el primer gráfico: se cargan al terminar la página (solo se usan al
 #     exportar); Plotly sigue antes porque pinta los gráficos
+#     encargo #1610: si la página abre una ficha o una comparación (?action=), se cargan DESPUÉS del primer gráfico
+#     (evento hf-primer-grafico; si no llega, a los 4 s), para que leerlas (~1 MB) no se cruce con el dibujo. El PDF
+#     automático (exportPdf=1) las espera con HFLibs.cargar().
 LIBS_DIFERIDAS = """<script id="hfLibsDiferidas">
+window.HFLibs = (function(){
+  var pr = null;
+  function cargar(){
+    if (pr) return pr;
+    var urls = ["https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js",
+      "https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js",
+      "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js",
+      "https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"];
+    pr = new Promise(function(res){
+      var n = urls.length;
+      urls.forEach(function(u){
+        var sc = document.createElement("script"); sc.src = u; sc.async = false;   // en orden: autotable va tras jspdf
+        sc.onload = sc.onerror = function(){ if (--n === 0) res(); };
+        document.head.appendChild(sc);
+      });
+    });
+    return pr;
+  }
+  return { cargar: cargar };
+})();
 window.addEventListener("load", function(){
-  ["https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js",
-   "https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js",
-   "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js",
-   "https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"].forEach(function(u){
-    var sc = document.createElement("script"); sc.src = u; sc.async = false; document.head.appendChild(sc);   // en orden: autotable va tras jspdf
-  });
+  if (!/[?&]action=/.test(location.search) || window.__hfPrimerGrafico) return void setTimeout(HFLibs.cargar, 0);
+  var t = setTimeout(HFLibs.cargar, 4000);
+  document.addEventListener("hf-primer-grafico", function(){ clearTimeout(t); setTimeout(HFLibs.cargar, 300); }, { once: true });
 });
 </script>
 """
@@ -483,8 +592,11 @@ rep("""<script src="https://cdn.plot.ly/plotly-2.30.0.min.js"></script><style id
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
-""", """<script src="https://cdn.plot.ly/plotly-2.30.0.min.js"></script><style id="plotly.js-style-global"></style>
+""", """<script src="https://cdn.plot.ly/plotly-cartesian-2.30.0.min.js"></script><style id="plotly.js-style-global"></style>
 """ + LIBS_DIFERIDAS)
+# encargo #1610: Plotly en su paquete «cartesian» de la MISMA versión (2.30.0): solo trae los tipos cartesianos; la página
+# solo usa scatter, bar y heatmap (lo comprueba tests/v2-primero-lo-visible.test.mjs). 1,3 MB en vez de 3,6 MB: menos que
+# bajar en frío y ~la mitad que leer al arrancar, también con todo ya en el navegador.
 js = "\n".join((here / f).read_text(encoding="utf-8") for f in ("hf2.js", "hf2-pick.js", "hf2-idx.js", "hf2-bt.js", "hf2-cola.js"))
 js = js.replace("__CAT_URL__", cfg["catalog_url"]).replace("__CAT_KEY__", cfg["catalog_anon_key"])
 # CSS en <head>, antes del primer pintado: con la cabecera ya visible (aviso de carga, #1543) un estilo al final del documento
