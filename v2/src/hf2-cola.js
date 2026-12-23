@@ -126,9 +126,22 @@
   }
 
   /**
+   * Fondo que ha dejado de existir (fusionado, liquidado o vencido) apuntado en el registro de fund-analyzer
+   * (config/clases_cerradas.json, encargos #1652/#1653): la marca meta.serieEstado lleva {cerrada: true, estado, motivo}
+   * con la frase llana («Fondo fusionado en «X» el dd/mm/aaaa: su serie acaba ahí y ya no se actualiza.»). La marca
+   * derivada (solo «Morningstar no publica datos posteriores…», sin `estado`) NO cuenta: ese fondo sigue con su aviso
+   * de siempre y su cola. → la marca o null.
+   */
+  function hfFondoCerrado(meta) {
+    var m = meta && meta[CLAVE_ESTADO];
+    return m && m.cerrada === true && m.estado && m.motivo ? m : null;
+  }
+
+  /**
    * Pone al día la serie ya cargada de un fondo (f = {meta, rows}). Añade a f.rows lo que pasa la guarda.
    * opts.guardarMeta(isin, clave, valor) escribe la marca en la ficha de la base. → {estado, hasta, motivo}
-   * con estado guardada | actualizada | guardada_sin_actualizar | no_cuadra (los mismos que series_base.serie).
+   * con estado guardada | actualizada | guardada_sin_actualizar | no_cuadra (los mismos que series_base.serie) | cerrada
+   * (fondo del registro de cerrados: no se pide nada a Morningstar y `motivo` es la frase para la ficha).
    */
   async function hfColaAlDia(isin, f, opts) {
     opts = opts || {};
@@ -136,6 +149,9 @@
     var rows = (f && f.rows) || [], meta = (f && f.meta) || {};
     var hasta = rows.length ? fecha(rows[rows.length - 1]) : null;
     var marca = meta[CLAVE_ESTADO] || {};
+    // fondo cerrado del registro: su serie acaba en el cierre; no se pide nada y la ficha enseña la frase (encargo #1654)
+    var cerr = hfFondoCerrado(meta);
+    if (cerr) return { estado: "cerrada", hasta: hasta, motivo: cerr.motivo };
     var res = { estado: "guardada", hasta: hasta, motivo: marca.cuadra === false ? (marca.motivo || "") : "" };
     if (!hfColaVieja(rows, hoy)) return res;
     // divisa (como funddash_refresh.candidate_currencies): la de la ficha y, si no cuadra, EUR. La serie guardada no
@@ -169,7 +185,7 @@
     return { estado: "actualizada", hasta: fecha(f.rows[f.rows.length - 1]), motivo: d.motivo };
   }
 
-  var api = { HF_COLA: HF_COLA, HF_RUIDO: HF_RUIDO, hfCocienteRuidoso: hfCocienteRuidoso, divisaIso: divisaIso, hfColaVieja: hfColaVieja, hfColaDecidir: hfColaDecidir, hfColaAlDia: hfColaAlDia };
+  var api = { HF_COLA: HF_COLA, HF_RUIDO: HF_RUIDO, hfCocienteRuidoso: hfCocienteRuidoso, divisaIso: divisaIso, hfColaVieja: hfColaVieja, hfColaDecidir: hfColaDecidir, hfColaAlDia: hfColaAlDia, hfFondoCerrado: hfFondoCerrado };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else { root.hfColaAlDia = hfColaAlDia; root.__hfCola = api; }
 })(typeof window !== "undefined" ? window : this);

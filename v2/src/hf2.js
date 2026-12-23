@@ -42,6 +42,8 @@
   /* serie de un FONDO que no se pudo poner al día: nota junto al fondo (nunca la franja de arriba, encargo #1595) */
   function serieAviso(isin){
     var e = isin && window.__hfSerieEstado && window.__hfSerieEstado[isin];
+    // fondo cerrado (fusionado, liquidado o vencido): la frase del registro, en vez del aviso genérico (encargo #1654)
+    if (e && e.estado === "cerrada" && e.motivo) return e.motivo;
     if (!e || !e.hasta || (e.estado !== "guardada_sin_actualizar" && e.estado !== "no_cuadra")) return "";
     return "Fondo con datos hasta el " + dES(Date.parse(String(e.hasta).slice(0, 10) + "T00:00:00Z"));
   }
