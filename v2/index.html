@@ -1115,13 +1115,30 @@ html.hfEmbed .hf2-admin, html.hfEmbed [data-pdf-skip] { display: none !important
 <div id="fdDataMsg" role="alert" style="display:none"></div>
 <script src="https://cdn.plot.ly/plotly-2.30.0.min.js"></script><style id="plotly.js-style-global"></style>
 <script id="hfLibsDiferidas">
+window.HFLibs = (function(){
+  var pr = null;
+  function cargar(){
+    if (pr) return pr;
+    var urls = ["https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js",
+      "https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js",
+      "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js",
+      "https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"];
+    pr = new Promise(function(res){
+      var n = urls.length;
+      urls.forEach(function(u){
+        var sc = document.createElement("script"); sc.src = u; sc.async = false;   // en orden: autotable va tras jspdf
+        sc.onload = sc.onerror = function(){ if (--n === 0) res(); };
+        document.head.appendChild(sc);
+      });
+    });
+    return pr;
+  }
+  return { cargar: cargar };
+})();
 window.addEventListener("load", function(){
-  ["https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js",
-   "https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js",
-   "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js",
-   "https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"].forEach(function(u){
-    var sc = document.createElement("script"); sc.src = u; sc.async = false; document.head.appendChild(sc);   // en orden: autotable va tras jspdf
-  });
+  if (!/[?&]action=/.test(location.search) || window.__hfPrimerGrafico) return void setTimeout(HFLibs.cargar, 0);
+  var t = setTimeout(HFLibs.cargar, 4000);
+  document.addEventListener("hf-primer-grafico", function(){ clearTimeout(t); setTimeout(HFLibs.cargar, 300); }, { once: true });
 });
 </script>
 <!-- ════════════════════════════════════════════════════════
@@ -17398,6 +17415,25 @@ body.pdfExporting .pdfPairCard .pill {
     throw new Error("Timeout esperando: "+(label||"condición"));
   }
 
+  // encargo #1610: deja que el navegador pinte lo ya dibujado (rAF + tarea; con tope por si la pestaña está oculta y no
+  // hay rAF) y avisa una vez: evento hf-primer-grafico (librerías diferidas) y «listo» al portal si va incrustada
+  let _primero = false;
+  async function primerPintado(){
+    await new Promise(r => { let ok = false; const fin = () => { if (!ok){ ok = true; setTimeout(r, 0); } };
+      try{ requestAnimationFrame(fin); }catch(_){} setTimeout(fin, 100); });
+    if (_primero) return; _primero = true;
+    window.__hfPrimerGrafico = true;
+    try{ document.dispatchEvent(new Event("hf-primer-grafico")); }catch(_){}
+    const p = getParams(), pdf = p && ["1","true","yes"].includes(String(p.get("exportPdf") || "").toLowerCase());
+    if (window.hfEmbedAviso && !pdf) window.hfEmbedAviso("listo", (window.STATE && window.STATE.sourceName) || "");
+  }
+  // la vista que se ve (hf2) en cuanto hay datos, sin esperar a su tick de 300 ms
+  async function pintarVistaNueva(){
+    if (!(window.HF2 && HF2.tick)) return;
+    try{ HF2.tick(); }catch(e){ console.warn("[autoFlow] vista nueva", e); }
+    await primerPintado();
+  }
+
   function switchToScreen(screenId){
     const btn = Array.from(document.querySelectorAll(".tabBtn"))
       .find(b => b.getAttribute("data-screen") === screenId);
@@ -17632,16 +17668,13 @@ body.pdfExporting .pdfPairCard .pill {
       category: (parsed.meta && parsed.meta.category) || ""
     };
 
+    // [autoflow] Forzar rolling 5 años (60 meses), ya antes del único dibujo de la vista clásica (encargo #1610)
+    const _rollWinEl = document.getElementById("rollWin");
+    if (_rollWinEl) _rollWinEl.value = "60";
+    // primero la ficha que se ve; después, ya en pantalla, la vista clásica (encargo #1610)
+    if (window.HF && HF.s1Cabecera){ HF.s1Cabecera(); await pintarVistaNueva(); }
     if (typeof renderQuality === "function") renderQuality();
     if (typeof computeAndRender === "function") await computeAndRender();
-
-    // [autoflow] Forzar rolling 5 años (60 meses).
-    const _rollWinEl = document.getElementById("rollWin");
-    if (_rollWinEl){
-      _rollWinEl.value = "60";
-      try{ _rollWinEl.dispatchEvent(new Event("change", {bubbles:true})); }catch(_){}
-      try{ if (typeof computeAndRender === "function") await computeAndRender(); }catch(_){}
-    }
 
     return { funds:[parsed], screenId:"screen1" };
   }
@@ -17676,6 +17709,7 @@ body.pdfExporting .pdfPairCard .pill {
     }
 
     await cmpHandleInputs();
+    await pintarVistaNueva();   // encargo #1610: la comparación que se ve, sin esperar al tick de 300 ms
 
     // [autoflow] Rolling: 5y por defecto, 3y si el histórico común no llega.
     // Lo hacemos DESPUÉS de cmpHandleInputs porque CMP.range se calcula ahí.
@@ -17934,6 +17968,7 @@ body.pdfExporting .pdfPairCard .pill {
 
       if (exportPdf){
         await new Promise(r=>setTimeout(r, 300));
+        if (window.HFLibs) await HFLibs.cargar();   // encargo #1610: Excel/PDF se cargan tras el primer gráfico
         await exportPdfFromScreen(result.screenId, filename);
       }
 
@@ -17954,8 +17989,8 @@ body.pdfExporting .pdfPairCard .pill {
   function bootstrap(){
     const params = getParams();
     if (!params || !params.get("action")) return;
-    if (document.readyState === "complete") setTimeout(run, 0);
-    else window.addEventListener("load", () => setTimeout(run, 0));
+    if (document.readyState !== "loading") setTimeout(run, 0);
+    else document.addEventListener("DOMContentLoaded", () => setTimeout(run, 0));   // encargo #1610: antes, con load
   }
   bootstrap();
 })();
@@ -18206,7 +18241,7 @@ body.pdfExporting .pdfPairCard .pill {
   try{
     if (typeof computeAndRender === "function"){
       var _car = computeAndRender;
-      computeAndRender = function(){ try{ document.body.dataset.s1 = "1"; }catch(_){ }
+      var s1Cabecera = HF.s1Cabecera = function(){ try{ document.body.dataset.s1 = "1"; }catch(_){ }   // encargo #1610: la usa el autoFlow antes de pintar la ficha nueva
         try{
           var nm = $("hfS1Name");
           if (nm && typeof STATE !== "undefined"){
@@ -18215,7 +18250,8 @@ body.pdfExporting .pdfPairCard .pill {
             var bits = [m.isin, m.category, m.currency].filter(Boolean).join(" · ");
             nm.innerHTML = name ? esc(name) + (bits ? "<small>" + esc(bits) + "</small>" : "") : "";
           }
-        }catch(_){ } var r = _car.apply(this, arguments); try{ if (typeof resizePlotsIn==="function") setTimeout(function(){ resizePlotsIn("screen1"); }, 60); }catch(_){ } return r; };
+        }catch(_){ } };
+      computeAndRender = function(){ s1Cabecera(); var r = _car.apply(this, arguments); try{ if (typeof resizePlotsIn==="function") setTimeout(function(){ resizePlotsIn("screen1"); }, 60); }catch(_){ } return r; };
     }
   }catch(e){ console.warn("[HF] s1 hook", e); }
 
