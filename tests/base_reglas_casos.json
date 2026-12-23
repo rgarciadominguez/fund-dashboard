@@ -1,0 +1,408 @@
+{
+ "_doc": "Contrato de las reglas de la base de fondos que viven en varias superficies (encargo #1612). Generador y explicación: fund-analyzer tools/base_reglas_casos.py. Copias TAL CUAL: fund-dashboard tests/base_reglas_casos.json y horfin_seguimiento tests/fixtures/base_reglas_casos.json. No se edita a mano en las copias.",
+ "parametros": {
+  "isin_regex": "^[A-Z]{2}[A-Z0-9]{9}[0-9]$",
+  "hf_cola": {
+   "umbral_dias": 3,
+   "solape_dias": 45,
+   "tol_mediana": 0.003,
+   "tol_punto": 0.01,
+   "min_dentro": 0.8,
+   "max_salto": 0.25
+  }
+ },
+ "isin": [
+  {
+   "id": "lu_real",
+   "codigo": "LU1050469870",
+   "esperado": {
+    "forma_isin": true,
+    "control": true
+   }
+  },
+  {
+   "id": "es_real",
+   "codigo": "ES0159259011",
+   "esperado": {
+    "forma_isin": true,
+    "control": true
+   }
+  },
+  {
+   "id": "ie_real",
+   "codigo": "IE00B3D07F16",
+   "esperado": {
+    "forma_isin": true,
+    "control": true
+   }
+  },
+  {
+   "id": "minusculas",
+   "codigo": " lu0153585137 ",
+   "esperado": {
+    "forma_isin": true,
+    "control": true
+   }
+  },
+  {
+   "id": "garantizado_sin_isin",
+   "codigo": "QZD81HK2ZHC4",
+   "esperado": {
+    "forma_isin": true,
+    "control": true
+   }
+  },
+  {
+   "id": "indice",
+   "codigo": "IDX_MSCI_ACWI_GROSS_Euro",
+   "esperado": {
+    "forma_isin": false,
+    "control": false
+   }
+  },
+  {
+   "id": "corto",
+   "codigo": "LU105046987",
+   "esperado": {
+    "forma_isin": false,
+    "control": false
+   }
+  },
+  {
+   "id": "letra_final",
+   "codigo": "LU105046987X",
+   "esperado": {
+    "forma_isin": false,
+    "control": false
+   }
+  },
+  {
+   "id": "vacio",
+   "codigo": "",
+   "esperado": {
+    "forma_isin": false,
+    "control": false
+   }
+  }
+ ],
+ "hf_cola": [
+  {
+   "id": "ayer",
+   "ultimo": "2026-12-22",
+   "hoy": "2026-12-23",
+   "esperado": {
+    "pide_cola": false
+   }
+  },
+  {
+   "id": "tres_dias",
+   "ultimo": "2026-12-20",
+   "hoy": "2026-12-23",
+   "esperado": {
+    "pide_cola": false
+   }
+  },
+  {
+   "id": "cuatro_dias",
+   "ultimo": "2026-12-19",
+   "hoy": "2026-12-23",
+   "esperado": {
+    "pide_cola": true
+   }
+  },
+  {
+   "id": "sin_serie",
+   "ultimo": null,
+   "hoy": "2026-12-23",
+   "esperado": {
+    "pide_cola": true
+   }
+  },
+  {
+   "id": "fin_de_semana",
+   "ultimo": "2026-12-18",
+   "hoy": "2026-12-21",
+   "esperado": {
+    "pide_cola": false
+   }
+  }
+ ],
+ "distribucion": [
+  {
+   "id": "acc",
+   "nombre": "Fondo Q R EUR Acc",
+   "esperado": {
+    "python": "Acumulación"
+   }
+  },
+  {
+   "id": "acc_pegado",
+   "nombre": "Wellington X AccEURH",
+   "esperado": {
+    "python": "Acumulación"
+   }
+  },
+  {
+   "id": "ac_wellington",
+   "nombre": "Wellington Ac H",
+   "esperado": {
+    "python": "Acumulación"
+   }
+  },
+  {
+   "id": "cap",
+   "nombre": "Fondo Cap EUR",
+   "esperado": {
+    "python": "Acumulación"
+   }
+  },
+  {
+   "id": "acumulacion",
+   "nombre": "Fondo acumulación",
+   "esperado": {
+    "python": "Acumulación"
+   }
+  },
+  {
+   "id": "inc",
+   "nombre": "Trojan O Inc",
+   "esperado": {
+    "python": "Distribución"
+   }
+  },
+  {
+   "id": "dis",
+   "nombre": "Fondo A EUR Dis",
+   "esperado": {
+    "python": "Distribución"
+   }
+  },
+  {
+   "id": "distribution",
+   "nombre": "Fund Distribution EUR",
+   "esperado": {
+    "python": "Distribución"
+   }
+  },
+  {
+   "id": "ad",
+   "nombre": "Fondo AD EUR",
+   "esperado": {
+    "python": "Distribución"
+   }
+  },
+  {
+   "id": "sin_marca",
+   "nombre": "Magallanes European Equity M",
+   "esperado": {
+    "python": null
+   }
+  },
+  {
+   "id": "letra_c",
+   "nombre": "Carmignac Patrimoine A EUR C",
+   "letra_suelta": true,
+   "portal": "Acumulación",
+   "esperado": {
+    "python": null
+   }
+  },
+  {
+   "id": "letra_d",
+   "nombre": "Sextant Grand Large D",
+   "letra_suelta": true,
+   "portal": "Distribución",
+   "esperado": {
+    "python": null
+   }
+  },
+  {
+   "id": "marca_manda_sobre_letra",
+   "nombre": "Fondo C EUR Dis",
+   "esperado": {
+    "python": "Distribución"
+   }
+  }
+ ],
+ "referencia": [
+  {
+   "id": "retail_eur_mas_barata",
+   "clases": {
+    "LU0000000001": {
+     "nombre": "Fondo Q I EUR Acc",
+     "divisa": "EUR",
+     "distribucion": "Acumulación",
+     "ter": 0.5,
+     "restriccion": "T Institucional",
+     "en_ms": true
+    },
+    "LU0000000002": {
+     "nombre": "Fondo Q A EUR Acc",
+     "divisa": "EUR",
+     "distribucion": "Acumulación",
+     "ter": 1.5,
+     "restriccion": null,
+     "en_ms": true
+    },
+    "LU0000000003": {
+     "nombre": "Fondo Q R EUR Acc",
+     "divisa": "EUR",
+     "distribucion": "Acumulación",
+     "ter": 0.9,
+     "restriccion": null,
+     "en_ms": true
+    },
+    "LU0000000004": {
+     "nombre": "Fondo Q R EUR Dis",
+     "divisa": "EUR",
+     "distribucion": "Distribución",
+     "ter": 0.8,
+     "restriccion": null,
+     "en_ms": true
+    },
+    "LU0000000005": {
+     "nombre": "Fondo Q R USD Acc",
+     "divisa": "USD",
+     "distribucion": "Acumulación",
+     "ter": 0.1,
+     "restriccion": null,
+     "en_ms": true
+    }
+   },
+   "esperado": {
+    "isin": "LU0000000004",
+    "espera": null
+   }
+  },
+  {
+   "id": "eur_sin_cubrir_antes_que_cubierta",
+   "clases": {
+    "LU0000000011": {
+     "nombre": "Y A USD Acc",
+     "divisa": "USD",
+     "ter": 0.5,
+     "en_ms": true
+    },
+    "LU0000000012": {
+     "nombre": "Y A EUR H Acc",
+     "divisa": "EUR",
+     "ter": 0.7,
+     "en_ms": true
+    },
+    "LU0000000013": {
+     "nombre": "Y A EUR Acc",
+     "divisa": "EUR",
+     "ter": 0.9,
+     "en_ms": true
+    }
+   },
+   "esperado": {
+    "isin": "LU0000000013",
+    "espera": null
+   }
+  },
+  {
+   "id": "mas_historico_manda",
+   "clases": {
+    "LU0000000021": {
+     "nombre": "Z R EUR Acc",
+     "divisa": "EUR",
+     "ter": 1.2,
+     "inicio": "2005-03-01",
+     "en_ms": true
+    },
+    "LU0000000022": {
+     "nombre": "Z R2 EUR Acc",
+     "divisa": "EUR",
+     "ter": 0.6,
+     "inicio": "2019-06-03",
+     "en_ms": true
+    }
+   },
+   "esperado": {
+    "isin": "LU0000000021",
+    "espera": null
+   }
+  },
+  {
+   "id": "nueva_sin_kpis_espera",
+   "clases": {
+    "LU0000000031": {
+     "nombre": "N A EUR Acc",
+     "divisa": "EUR",
+     "ter": 1.5,
+     "inicio": "2010-01-04",
+     "en_ms": true
+    },
+    "LU0000000032": {
+     "nombre": "N R EUR Acc",
+     "divisa": "EUR",
+     "ter": 0.9,
+     "inicio": "2010-03-01",
+     "en_ms": true
+    }
+   },
+   "no_listas": [
+    "LU0000000032"
+   ],
+   "esperado": {
+    "isin": "LU0000000031",
+    "espera": "LU0000000032"
+   }
+  },
+  {
+   "id": "recien_dado_de_alta_ninguna_lista",
+   "clases": {
+    "LU0000000031": {
+     "nombre": "N A EUR Acc",
+     "divisa": "EUR",
+     "ter": 1.5,
+     "inicio": "2010-01-04",
+     "en_ms": true
+    },
+    "LU0000000032": {
+     "nombre": "N R EUR Acc",
+     "divisa": "EUR",
+     "ter": 0.9,
+     "inicio": "2010-03-01",
+     "en_ms": true
+    }
+   },
+   "no_listas": [
+    "LU0000000031",
+    "LU0000000032"
+   ],
+   "esperado": {
+    "isin": "LU0000000032",
+    "espera": null
+   }
+  },
+  {
+   "id": "fijada_por_rafa_manda",
+   "clases": {
+    "LU0000000031": {
+     "nombre": "N A EUR Acc",
+     "divisa": "EUR",
+     "ter": 1.5,
+     "inicio": "2010-01-04",
+     "en_ms": true
+    },
+    "LU0000000032": {
+     "nombre": "N R EUR Acc",
+     "divisa": "EUR",
+     "ter": 0.9,
+     "inicio": "2010-03-01",
+     "en_ms": true
+    }
+   },
+   "fijada": "LU0000000031",
+   "no_listas": [
+    "LU0000000031"
+   ],
+   "esperado": {
+    "isin": "LU0000000031",
+    "espera": null
+   }
+  }
+ ]
+}
