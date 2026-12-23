@@ -1683,19 +1683,54 @@ function isMonthComplete(d){
    convierte growth y VL con cambios distintos y el cociente lleva ruido → antes del euro no hay repartos y la primera
    fecha en euros reancla; una subida igual a un cambio fijo del euro (cambios_euro, ± tol_redenominacion) es el VL
    que pasa de la moneda antigua a euros → se aplica HACIA ATRÁS (salto 1/cambio en la primera fecha y el cambio en
-   la suya): después del euro la serie es el VL. Las bajadas del cociente siguen contando (el ruido se compensa). */
+   la suya): después del euro la serie es el VL. Las bajadas del cociente siguen contando (el ruido se compensa).
+   Series con RUIDO DIARIO (encargo #1609, ETF/ETC: el cociente baila cada día ±0,3-1 %): si la mediana de |cambio|
+   del cociente después del euro pasa del umbral (con al menos 2·ventana_ruido+1 cambios), nivel = mediana en una
+   ventana centrada de ventana_ruido puntos a cada lado, que se mantenga persistencia_ruido puntos (mínimo hacia
+   delante); se sigue su máximo (un reparto solo sube) y los últimos ventana_ruido puntos no deciden nada. */
 const HF_REPARTOS = { umbral_reparto: 0.001, euro_desde: "1999-01-01",
   cambios_euro: { DEM: 1.95583, FRF: 6.55957, ESP: 166.386, ITL: 1936.27, NLG: 2.20371, BEF: 40.3399,
     ATS: 13.7603, PTE: 200.482, FIM: 5.94573, IEP: 0.787564, GRD: 340.75 },
-  tol_redenominacion: 0.005 };
+  tol_redenominacion: 0.005, ventana_ruido: 10, persistencia_ruido: 60 };
 function hfEsRedenominacion(salto){
   return Object.values(HF_REPARTOS.cambios_euro).some(c => c > 1 && Math.abs(salto / c - 1) <= HF_REPARTOS.tol_redenominacion);
 }
 function hfOrdenFecha(a, b){ return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1]; }
+function hfMediana(v){
+  const s = v.slice().sort((a, b) => a - b), n = s.length;
+  return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
+}
+function hfCocienteRuidoso(rs){
+  const c = [];
+  for (let i = 1; i < rs.length; i++) if (rs[i - 1]) c.push(Math.abs(rs[i] / rs[i - 1] - 1));
+  return c.length > 2 * HF_REPARTOS.ventana_ruido && hfMediana(c) > HF_REPARTOS.umbral_reparto;
+}
+function hfEventosConRuido(pts){
+  const W = HF_REPARTOS.ventana_ruido, P = HF_REPARTOS.persistencia_ruido, rs = pts.map(p => p[1]);
+  const m = rs.map((_, i) => hfMediana(rs.slice(Math.max(0, i - W), i + W + 1)));
+  const out = []; let nivel = null, maximo = null;
+  for (let i = 0; i < pts.length; i++){
+    if (i + W >= pts.length) break;                  // los últimos puntos aún no tienen ventana
+    const persistente = Math.min(...m.slice(i, i + P + 1));
+    maximo = maximo === null ? persistente : Math.max(maximo, persistente);
+    if (nivel === null) nivel = maximo;
+    else if (maximo / nivel - 1 > HF_REPARTOS.umbral_reparto){ out.push([pts[i][0], maximo / nivel]); nivel = maximo; }
+  }
+  return out;
+}
 // price, growth = [["AAAA-MM-DD", v], …] → [["AAAA-MM-DD", salto], …]
 function hfEventosReparto(price, growth){
   const g = new Map((growth || []).map(p => [p[0], p[1]]));
   const pts = (price || []).slice().sort(hfOrdenFecha), antes = t => t < HF_REPARTOS.euro_desde;
+  const tras = pts.filter(([t, p]) => g.get(t) && p && !antes(t)).map(([t, p]) => [t, g.get(t) / p]);
+  if (hfCocienteRuidoso(tras.map(x => x[1]))){
+    const limpios = hfEventosLimpios(pts, g, antes);
+    return limpios.filter(e => hfEsRedenominacion(e[1]) || hfEsRedenominacion(1 / e[1]))
+      .concat(hfEventosConRuido(tras)).sort(hfOrdenFecha);
+  }
+  return hfEventosLimpios(pts, g, antes);
+}
+function hfEventosLimpios(pts, g, antes){
   let out = [], nivel = null, nivelT = null;
   for (const [t, p] of pts){
     const gv = g.get(t);

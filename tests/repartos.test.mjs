@@ -17,7 +17,8 @@ function sacar(nombre){
 }
 const c0 = H.indexOf("const HF_REPARTOS = ");
 const constante = H.slice(c0, H.indexOf("};", c0) + 2);
-const F = new Function(constante + "\n" + ["hfOrdenFecha", "hfEsRedenominacion", "hfEventosReparto", "hfEventosRepartoCombinados",
+const F = new Function(constante + "\n" + ["hfOrdenFecha", "hfEsRedenominacion", "hfMediana", "hfCocienteRuidoso", "hfEventosConRuido",
+  "hfEventosLimpios", "hfEventosReparto", "hfEventosRepartoCombinados",
   "hfAplicarRepartos", "hfFilasTotal"].map(sacar).join("\n")
   + "\nreturn {HF_REPARTOS, hfEventosReparto, hfEventosRepartoCombinados, hfAplicarRepartos, hfFilasTotal};")();
 const r8 = x => Number(x.toPrecision(8));
