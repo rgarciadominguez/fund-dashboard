@@ -63,6 +63,21 @@ rep("  window.__fdStore = store;\n", """  window.__fdStore = store;
     dpSyncToDatapack(); dpUpdateStats(); dpRenderFundsList();
     return true;
   };
+  // «Pedir alta» (encargo #1612, contrato de la base §2): la v2 no escribe fondos; deja el ISIN en la tabla `pedidos`
+  // (sql/funddash_pedidos_1612.sql de fund-analyzer) y el servidor lo da de alta esa noche (tools/lote_base, altas-base:
+  // ficha en el portal por el camino único, serie entera una vez y KPIs). Repetir un pedido no hace nada.
+  // → "pedida" | "sin_tabla" (aún no está creada: se pide en el portal) ; otro fallo, lanza.
+  window.__fdPedirAlta = async function(isin){
+    isin = String(isin || "").trim().toUpperCase();
+    if (!/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(isin)) throw new Error("no es un ISIN");
+    const r = await sbFetch(SB_URL + "/rest/v1/pedidos", {method: "POST",
+      headers: Object.assign({}, SB_HDR(), {"Content-Type": "application/json", "Prefer": "resolution=ignore-duplicates,return=minimal"}),
+      body: JSON.stringify({isin, origen: "v2"})});
+    if (r.ok) return "pedida";
+    const t = await r.text().catch(() => "");
+    if (r.status === 404 || /PGRST205|does not exist/.test(t)) return "sin_tabla";
+    throw new Error("la nube respondió " + r.status);
+  };
 """)
 # búsqueda Morningstar: por ISIN primero security_details (directo, ~0,2 s; el proxy del Worker devuelve 202
 # vacío por el WAF y la cadena de proxies públicos colgaba la búsqueda); y tope de tiempo a cada ruta lenta
