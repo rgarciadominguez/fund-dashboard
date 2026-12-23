@@ -1113,7 +1113,7 @@ html.hfEmbed .hf2-admin, html.hfEmbed [data-pdf-skip] { display: none !important
 </div>
 </header>
 <div id="fdDataMsg" role="alert" style="display:none"></div>
-<script src="https://cdn.plot.ly/plotly-2.30.0.min.js"></script><style id="plotly.js-style-global"></style>
+<script src="https://cdn.plot.ly/plotly-cartesian-2.30.0.min.js"></script><style id="plotly.js-style-global"></style>
 <script id="hfLibsDiferidas">
 window.HFLibs = (function(){
   var pr = null;
@@ -9358,6 +9358,11 @@ if (typeof cmpHandleInputs === "function"){
                       (yrsGain>0.1 ? ` · Ganarías ~<b>${yrsGain.toFixed(1)} años</b> si lo quitas` : "");
     }
 
+    // encargo #1610: al abrir una comparación (autoFlow), primero la vista nueva (lo que se ve) y después la clásica
+    if (window.__hfAntesDeClasica){
+      const antes = window.__hfAntesDeClasica; window.__hfAntesDeClasica = null;
+      try{ if (window.HF && HF.cmpInfo) HF.cmpInfo(); await antes(); }catch(e){ console.warn("[HF] vista nueva primero", e); }
+    }
     // auto-render if ready
     renderCmpGrowth();
     cmpRenderRollingCharts();
@@ -17708,8 +17713,10 @@ body.pdfExporting .pdfPairCard .pill {
       if (fi) try{ fi.value = ""; }catch(_){}
     }
 
+    window.__hfAntesDeClasica = pintarVistaNueva;   // encargo #1610: la comparación que se ve, antes que la clásica
     await cmpHandleInputs();
-    await pintarVistaNueva();   // encargo #1610: la comparación que se ve, sin esperar al tick de 300 ms
+    window.__hfAntesDeClasica = null;
+    await pintarVistaNueva();   // si cmpHandleInputs salió antes (sin fondos), sin esperar al tick de 300 ms
 
     // [autoflow] Rolling: 5y por defecto, 3y si el histórico común no llega.
     // Lo hacemos DESPUÉS de cmpHandleInputs porque CMP.range se calcula ahí.
@@ -18119,11 +18126,15 @@ body.pdfExporting .pdfPairCard .pill {
     if (window.CMP && CMP.hiddenSlots) CMP.hiddenSlots.forEach(function(i){ if (slotInfo[i] && slotInfo[i].isin) out.push(slotInfo[i].isin); });
     return out;
   };
-  HF.cmpAfter = function(){
+  HF.cmpInfo = function(){   // info de cada hueco con fondo (la lee la vista nueva); encargo #1610
     if (!window.CMP) return;
     var slots = CMP.fundSlots || [];
     CMP.funds.forEach(function(f, k){ var s = slots[k]; if (s===undefined) return; try{ slotInfo[s] = infoFrom(f, slotSource(s)); }catch(_){} });
     document.body.dataset.cmp = CMP.funds.length ? "1" : "0";
+  };
+  HF.cmpAfter = function(){
+    if (!window.CMP) return;
+    HF.cmpInfo();
     renderFunds();
     setTimeout(hookLegends, 0);
   };

@@ -516,10 +516,38 @@ rep("""    if (typeof renderQuality === "function") renderQuality();
     if (typeof renderQuality === "function") renderQuality();
     if (typeof computeAndRender === "function") await computeAndRender();
 """)
+# En la comparación, la vista nueva se pinta dentro de cmpHandleInputs en cuanto están las series, el periodo común y la
+# info de cada hueco (HF.cmpInfo, la primera mitad de HF.cmpAfter), antes de los gráficos clásicos ocultos; el resto
+# (lista de fondos, leyendas) sigue tras ellos como antes. Solo cuando lo pide el autoFlow (window.__hfAntesDeClasica).
+rep("""  HF.cmpAfter = function(){
+    if (!window.CMP) return;
+    var slots = CMP.fundSlots || [];
+    CMP.funds.forEach(function(f, k){ var s = slots[k]; if (s===undefined) return; try{ slotInfo[s] = infoFrom(f, slotSource(s)); }catch(_){} });
+    document.body.dataset.cmp = CMP.funds.length ? "1" : "0";
+    renderFunds();""", """  HF.cmpInfo = function(){   // info de cada hueco con fondo (la lee la vista nueva); encargo #1610
+    if (!window.CMP) return;
+    var slots = CMP.fundSlots || [];
+    CMP.funds.forEach(function(f, k){ var s = slots[k]; if (s===undefined) return; try{ slotInfo[s] = infoFrom(f, slotSource(s)); }catch(_){} });
+    document.body.dataset.cmp = CMP.funds.length ? "1" : "0";
+  };
+  HF.cmpAfter = function(){
+    if (!window.CMP) return;
+    HF.cmpInfo();
+    renderFunds();""")
+rep("""    // auto-render if ready
+    renderCmpGrowth();""", """    // encargo #1610: al abrir una comparación (autoFlow), primero la vista nueva (lo que se ve) y después la clásica
+    if (window.__hfAntesDeClasica){
+      const antes = window.__hfAntesDeClasica; window.__hfAntesDeClasica = null;
+      try{ if (window.HF && HF.cmpInfo) HF.cmpInfo(); await antes(); }catch(e){ console.warn("[HF] vista nueva primero", e); }
+    }
+    // auto-render if ready
+    renderCmpGrowth();""")
 rep("""    await cmpHandleInputs();
 
-    // [autoflow] Rolling: 5y por defecto, 3y si el histórico común no llega.""", """    await cmpHandleInputs();
-    await pintarVistaNueva();   // encargo #1610: la comparación que se ve, sin esperar al tick de 300 ms
+    // [autoflow] Rolling: 5y por defecto, 3y si el histórico común no llega.""", """    window.__hfAntesDeClasica = pintarVistaNueva;   // encargo #1610: la comparación que se ve, antes que la clásica
+    await cmpHandleInputs();
+    window.__hfAntesDeClasica = null;
+    await pintarVistaNueva();   // si cmpHandleInputs salió antes (sin fondos), sin esperar al tick de 300 ms
 
     // [autoflow] Rolling: 5y por defecto, 3y si el histórico común no llega.""")
 rep("""        await exportPdfFromScreen(result.screenId, filename);""", """        if (window.HFLibs) await HFLibs.cargar();   // encargo #1610: Excel/PDF se cargan tras el primer gráfico
@@ -564,8 +592,11 @@ rep("""<script src="https://cdn.plot.ly/plotly-2.30.0.min.js"></script><style id
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
-""", """<script src="https://cdn.plot.ly/plotly-2.30.0.min.js"></script><style id="plotly.js-style-global"></style>
+""", """<script src="https://cdn.plot.ly/plotly-cartesian-2.30.0.min.js"></script><style id="plotly.js-style-global"></style>
 """ + LIBS_DIFERIDAS)
+# encargo #1610: Plotly en su paquete «cartesian» de la MISMA versión (2.30.0): solo trae los tipos cartesianos; la página
+# solo usa scatter, bar y heatmap (lo comprueba tests/v2-primero-lo-visible.test.mjs). 1,3 MB en vez de 3,6 MB: menos que
+# bajar en frío y ~la mitad que leer al arrancar, también con todo ya en el navegador.
 js = "\n".join((here / f).read_text(encoding="utf-8") for f in ("hf2.js", "hf2-pick.js", "hf2-idx.js", "hf2-bt.js", "hf2-cola.js"))
 js = js.replace("__CAT_URL__", cfg["catalog_url"]).replace("__CAT_KEY__", cfg["catalog_anon_key"])
 # CSS en <head>, antes del primer pintado: con la cabecera ya visible (aviso de carga, #1543) un estilo al final del documento
