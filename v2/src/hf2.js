@@ -41,6 +41,11 @@
   function clip(s, n){ s = String(s); return s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s; }
   /* serie de un FONDO que no se pudo poner al día: nota junto al fondo (nunca la franja de arriba, encargo #1595) */
   function serieAviso(isin){
+    // se enseña otra clase del mismo fondo porque la pedida no tiene datos propios (encargo #1772): su frase va primero
+    var par = isin && window.__hfParecidaDe && window.__hfParecidaDe[isin];
+    return [par, serieAvisoPropio(isin)].filter(Boolean).join(" · ");
+  }
+  function serieAvisoPropio(isin){
     var e = isin && window.__hfSerieEstado && window.__hfSerieEstado[isin];
     // fondo cerrado (fusionado, liquidado o vencido): la frase del registro, en vez del aviso genérico (encargo #1654)
     if (e && e.estado === "cerrada" && e.motivo) return e.motivo;

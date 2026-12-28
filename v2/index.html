@@ -37,7 +37,9 @@ html.hfEmbed #hfCarga{top:10px}
  * si coincide, se pinta con lo guardado en el navegador sin descargar la serie. Si la base cambió (cola nueva, recálculo)
  * se descarga entera. Además caduca a los CADUCA_DIAS días, por si un recálculo del histórico no tocara ni la primera ni
  * la última fila. Cifras: las de la base, siempre; la caché solo evita bajarlas dos veces.
- * Funciones puras exportadas para los tests (node): rango, isinsDeUrl, firma, vigente, refsDeMeta.
+ * CLASE SIN DATOS (encargo #1772): si un fondo que se abre no tiene serie y su ficha trae meta.claseParecida, esa clase
+ * se trae en la misma primera tanda y la ficha la enseña con su frase («Esta clase no tiene datos propios; …»).
+ * Funciones puras exportadas para los tests (node): rango, isinsDeUrl, firma, vigente, refsDeMeta, parecida, parecidasDe.
  */
 (function (root) {
   "use strict";
@@ -97,6 +99,23 @@ html.hfEmbed #hfCarga{top:10px}
       if (nombres && typeof nombres === "object") Object.keys(nombres).forEach(add);
     });
     add(RF_ISIN);
+    return Object.keys(out);
+  }
+
+  /** Clase SIN serie propia (Morningstar no la tiene) con la clase más parecida del mismo fondo que fija fund-analyzer
+   *  (tools/clase_parecida, encargo #1772: meta.claseParecida = {isin, nombre, origen, texto}). f = {meta, rows}.
+   *  → {isin, texto} o null. Solo para la evolución y las comparaciones: nunca valora participaciones de otra clase. */
+  function parecida(f) {
+    if (!f || (Array.isArray(f.rows) && f.rows.length >= 2)) return null;
+    var p = f.meta && f.meta.claseParecida, k = p && clave(p.isin);
+    if (!k || !ISIN_RE.test(k) || k === clave(f.isin) || typeof p.texto !== "string" || !p.texto.trim()) return null;
+    return { isin: k, texto: p.texto.trim() };
+  }
+
+  /** Clases parecidas que hay que traer además de los fondos que se abren (las que aún no vienen). m = salida de cargar. */
+  function parecidasDe(m) {
+    var out = {};
+    Object.keys(m || {}).forEach(function (k) { var p = parecida(m[k]); if (p && !(m[p.isin])) out[p.isin] = 1; });
     return Object.keys(out);
   }
 
@@ -180,7 +199,7 @@ html.hfEmbed #hfCarga{top:10px}
     });
   }
 
-  var api = { rango: rango, isinsDeUrl: isinsDeUrl, firma: firma, vigente: vigente, refsDeMeta: refsDeMeta, cargar: cargar,
+  var api = { rango: rango, isinsDeUrl: isinsDeUrl, firma: firma, vigente: vigente, refsDeMeta: refsDeMeta, cargar: cargar, parecida: parecida, parecidasDe: parecidasDe,
               RF_ISIN: RF_ISIN, CADUCA_DIAS: CADUCA_DIAS, ISIN_RE: ISIN_RE };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.HFABRIR = api;
@@ -198,7 +217,11 @@ html.hfEmbed #hfCarga{top:10px}
      el índice del buscador sale después, sin quitarles ancho de banda (hf2-abrir.js) */
   var AB = window.HFABRIR, abrir = AB ? AB.isinsDeUrl(location.search) : [];
   if (abrir.length){
-    I.abrir = AB.cargar(abrir, { url: U, key: K }).catch(function(e){ try{ console.warn("[hf2-abrir] apertura directa", e); }catch(_){ } return {}; });
+    I.abrir = AB.cargar(abrir, { url: U, key: K }).then(function(m){
+      /* clase sin datos propios (encargo #1772): su clase parecida (meta.claseParecida) va en esta misma tanda */
+      var par = AB.parecidasDe(m);
+      return par.length ? AB.cargar(par, { url: U, key: K }).then(function(m2){ Object.keys(m2).forEach(function(k){ m[k] = m2[k]; }); return m; }) : m;
+    }).catch(function(e){ try{ console.warn("[hf2-abrir] apertura directa", e); }catch(_){ } return {}; });
     I.abrirRef = I.abrir.then(function(m){
       var ya = {}; Object.keys(m).forEach(function(k){ ya[k] = 1; });
       return AB.cargar(AB.refsDeMeta(Object.keys(m).map(function(k){ return m[k].meta; })).filter(function(k){ return !ya[k]; }), { url: U, key: K });
@@ -14670,6 +14693,8 @@ async function mstDoSearch(){
     let n = 0;
     Object.keys(m || {}).forEach(k => {
       const f = m[k];
+      // clase sin serie propia con su clase parecida (encargo #1772): se guarda SOLO su ficha, para saber cuál cargar
+      if (f && !store[k] && window.HFABRIR && HFABRIR.parecida(f)) store[k] = {meta: f.meta || {}, rows: [], updatedAt: Date.now()};
       if (!f || !Array.isArray(f.rows) || f.rows.length < 2) return;
       const cur = store[k];
       if (cur && cur.rows && cur.rows.length >= 2) return;            // ya estaba cargada: no se pisa
@@ -17480,7 +17505,13 @@ body.pdfExporting .pdfPairCard .pill {
   // (STATE para "fund", CMP.repoFunds[slot] para "cmp", BT.funds[slot] para "bt").
   async function loadFundByIsinWithFallback(isin, ctxKind, slot){
     const isinNorm = String(isin || "").trim().toUpperCase();
-    const dpFund = findFundInDatapack(isinNorm);
+    let dpFund = findFundInDatapack(isinNorm);
+    const par = !dpFund && window.HFABRIR && window.__fdStore ? window.HFABRIR.parecida(window.__fdStore[isinNorm]) : null;
+    if (par){
+      dpFund = findFundInDatapack(par.isin);
+      // la frase va con las dos claves: la ficha se identifica a veces por la clase pedida y a veces por la que se enseña
+      if (dpFund){ const pd = (window.__hfParecidaDe = window.__hfParecidaDe || {}); pd[par.isin] = par.texto; pd[isinNorm] = par.texto; }
+    }
 
     // ── Camino rápido: ISIN en datapack ─────────────────────────────────
     if (dpFund){
@@ -18418,6 +18449,11 @@ body.pdfExporting .pdfPairCard .pill {
   function clip(s, n){ s = String(s); return s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s; }
   /* serie de un FONDO que no se pudo poner al día: nota junto al fondo (nunca la franja de arriba, encargo #1595) */
   function serieAviso(isin){
+    // se enseña otra clase del mismo fondo porque la pedida no tiene datos propios (encargo #1772): su frase va primero
+    var par = isin && window.__hfParecidaDe && window.__hfParecidaDe[isin];
+    return [par, serieAvisoPropio(isin)].filter(Boolean).join(" · ");
+  }
+  function serieAvisoPropio(isin){
     var e = isin && window.__hfSerieEstado && window.__hfSerieEstado[isin];
     // fondo cerrado (fusionado, liquidado o vencido): la frase del registro, en vez del aviso genérico (encargo #1654)
     if (e && e.estado === "cerrada" && e.motivo) return e.motivo;

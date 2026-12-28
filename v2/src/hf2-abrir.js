@@ -12,7 +12,9 @@
  * si coincide, se pinta con lo guardado en el navegador sin descargar la serie. Si la base cambió (cola nueva, recálculo)
  * se descarga entera. Además caduca a los CADUCA_DIAS días, por si un recálculo del histórico no tocara ni la primera ni
  * la última fila. Cifras: las de la base, siempre; la caché solo evita bajarlas dos veces.
- * Funciones puras exportadas para los tests (node): rango, isinsDeUrl, firma, vigente, refsDeMeta.
+ * CLASE SIN DATOS (encargo #1772): si un fondo que se abre no tiene serie y su ficha trae meta.claseParecida, esa clase
+ * se trae en la misma primera tanda y la ficha la enseña con su frase («Esta clase no tiene datos propios; …»).
+ * Funciones puras exportadas para los tests (node): rango, isinsDeUrl, firma, vigente, refsDeMeta, parecida, parecidasDe.
  */
 (function (root) {
   "use strict";
@@ -72,6 +74,23 @@
       if (nombres && typeof nombres === "object") Object.keys(nombres).forEach(add);
     });
     add(RF_ISIN);
+    return Object.keys(out);
+  }
+
+  /** Clase SIN serie propia (Morningstar no la tiene) con la clase más parecida del mismo fondo que fija fund-analyzer
+   *  (tools/clase_parecida, encargo #1772: meta.claseParecida = {isin, nombre, origen, texto}). f = {meta, rows}.
+   *  → {isin, texto} o null. Solo para la evolución y las comparaciones: nunca valora participaciones de otra clase. */
+  function parecida(f) {
+    if (!f || (Array.isArray(f.rows) && f.rows.length >= 2)) return null;
+    var p = f.meta && f.meta.claseParecida, k = p && clave(p.isin);
+    if (!k || !ISIN_RE.test(k) || k === clave(f.isin) || typeof p.texto !== "string" || !p.texto.trim()) return null;
+    return { isin: k, texto: p.texto.trim() };
+  }
+
+  /** Clases parecidas que hay que traer además de los fondos que se abren (las que aún no vienen). m = salida de cargar. */
+  function parecidasDe(m) {
+    var out = {};
+    Object.keys(m || {}).forEach(function (k) { var p = parecida(m[k]); if (p && !(m[p.isin])) out[p.isin] = 1; });
     return Object.keys(out);
   }
 
@@ -155,7 +174,7 @@
     });
   }
 
-  var api = { rango: rango, isinsDeUrl: isinsDeUrl, firma: firma, vigente: vigente, refsDeMeta: refsDeMeta, cargar: cargar,
+  var api = { rango: rango, isinsDeUrl: isinsDeUrl, firma: firma, vigente: vigente, refsDeMeta: refsDeMeta, cargar: cargar, parecida: parecida, parecidasDe: parecidasDe,
               RF_ISIN: RF_ISIN, CADUCA_DIAS: CADUCA_DIAS, ISIN_RE: ISIN_RE };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.HFABRIR = api;
