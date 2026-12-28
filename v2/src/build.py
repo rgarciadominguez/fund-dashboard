@@ -162,6 +162,20 @@ html.hfEmbed .hf2-admin, html.hfEmbed [data-pdf-skip] { display: none !important
 rep("<body>\n<!-- HORFIN: barra superior", EMBED)
 # la web nueva no enlaza a la antigua (Rafa, 21-dic-2026: el bueno es v2; el antiguo se queda publicado, sin enlazar)
 rep('<a class="hfTop__btn hfTop__back" href="../" title="Versión anterior del dashboard (respaldo)">Versión anterior</a>\n', "")
+# CLASE SIN DATOS EN MORNINGSTAR (encargo #1772, punto 2): si la clase pedida no tiene serie y su ficha trae la clase
+# más parecida del mismo fondo (meta.claseParecida, fund-analyzer tools/clase_parecida), se carga esa y se dice en una
+# frase junto al fondo (hf2.js serieAviso). Antes caía a Morningstar, que no tiene nada, y la ficha decía «sin serie».
+rep("""    const isinNorm = String(isin || "").trim().toUpperCase();
+    const dpFund = findFundInDatapack(isinNorm);
+""", """    const isinNorm = String(isin || "").trim().toUpperCase();
+    let dpFund = findFundInDatapack(isinNorm);
+    const par = !dpFund && window.HFABRIR && window.__fdStore ? window.HFABRIR.parecida(window.__fdStore[isinNorm]) : null;
+    if (par){
+      dpFund = findFundInDatapack(par.isin);
+      // la frase va con las dos claves: la ficha se identifica a veces por la clase pedida y a veces por la que se enseña
+      if (dpFund){ const pd = (window.__hfParecidaDe = window.__hfParecidaDe || {}); pd[par.isin] = par.texto; pd[isinNorm] = par.texto; }
+    }
+""")
 # fondo sin serie: se dice, no se pinta una ficha vacía; y el autoflow avisa al portal al terminar o al fallar
 rep("""    const parsed = await loadFundByIsinWithFallback(isin, "fund", null);
     const STATE = window.STATE;""", """    const parsed = await loadFundByIsinWithFallback(isin, "fund", null);
@@ -219,7 +233,11 @@ __HF2_ABRIR__
      el índice del buscador sale después, sin quitarles ancho de banda (hf2-abrir.js) */
   var AB = window.HFABRIR, abrir = AB ? AB.isinsDeUrl(location.search) : [];
   if (abrir.length){
-    I.abrir = AB.cargar(abrir, { url: U, key: K }).catch(function(e){ try{ console.warn("[hf2-abrir] apertura directa", e); }catch(_){ } return {}; });
+    I.abrir = AB.cargar(abrir, { url: U, key: K }).then(function(m){
+      /* clase sin datos propios (encargo #1772): su clase parecida (meta.claseParecida) va en esta misma tanda */
+      var par = AB.parecidasDe(m);
+      return par.length ? AB.cargar(par, { url: U, key: K }).then(function(m2){ Object.keys(m2).forEach(function(k){ m[k] = m2[k]; }); return m; }) : m;
+    }).catch(function(e){ try{ console.warn("[hf2-abrir] apertura directa", e); }catch(_){ } return {}; });
     I.abrirRef = I.abrir.then(function(m){
       var ya = {}; Object.keys(m).forEach(function(k){ ya[k] = 1; });
       return AB.cargar(AB.refsDeMeta(Object.keys(m).map(function(k){ return m[k].meta; })).filter(function(k){ return !ya[k]; }), { url: U, key: K });
@@ -428,6 +446,8 @@ rep("  window.__fdStore = store;\n", """  window.__fdStore = store;
     let n = 0;
     Object.keys(m || {}).forEach(k => {
       const f = m[k];
+      // clase sin serie propia con su clase parecida (encargo #1772): se guarda SOLO su ficha, para saber cuál cargar
+      if (f && !store[k] && window.HFABRIR && HFABRIR.parecida(f)) store[k] = {meta: f.meta || {}, rows: [], updatedAt: Date.now()};
       if (!f || !Array.isArray(f.rows) || f.rows.length < 2) return;
       const cur = store[k];
       if (cur && cur.rows && cur.rows.length >= 2) return;            // ya estaba cargada: no se pisa
