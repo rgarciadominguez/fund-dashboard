@@ -157,6 +157,17 @@
     if (extra) Object.keys(extra).forEach(function(k){ L[k] = (L[k] && typeof L[k] === "object" && !Array.isArray(L[k])) ? Object.assign({}, L[k], extra[k]) : extra[k]; });
     return L;
   }
+  /* formato de las marcas de un eje en % (encargo #1748): Plotly elige solo el paso (múltiplo de 2, 5 o 10 de una potencia de 10,
+     mayor que rango/nticks); con «.0%» fijo y un rango pequeño (caída de −1,9 %) el paso es 0,5 % y las marcas se repetían
+     («−1 %, −1 %, −2 %»). Aquí se calcula ese mismo paso y se dan los decimales que necesita, sin ceros de sobra («~»):
+     con rangos grandes queda «.0%», como antes. */
+  function pctFmt(lo, hi, sign, nt){
+    var r = Math.abs(hi - lo) / (nt || 6);
+    if (!(r > 0) || !isFinite(r)) return (sign ? "+" : "") + ".0%";
+    var b = Math.pow(10, Math.floor(Math.log10(r))), k = r / b, step = b * (k <= 2 ? 2 : k <= 5 ? 5 : 10);
+    var d = Math.max(0, -Math.floor(Math.log10(step * 100) + 1e-9));
+    return (sign ? "+" : "") + "." + d + (d ? "~" : "") + "%";
+  }
   function plot(id, data, layout){ var e = $(id); if (!e || typeof Plotly === "undefined") return; try{ Plotly.react(e, data, layout, CFG); }catch(err){ console.warn("[HF2] plot " + id, err); } }
   function msg(id, text){ var e = $(id); if (!e) return; try{ if (typeof Plotly !== "undefined") Plotly.purge(e); }catch(_){ } e.innerHTML = '<div class="hf2msg">' + esc(text) + "</div>"; e.style.height = "auto"; }
   function clear(id){ var e = $(id); if (e && e.firstChild && e.firstChild.className === "hf2msg"){ e.innerHTML = ""; e.style.height = ""; } }
@@ -193,7 +204,7 @@
       xaxis: { hoverformat: "%d/%m/%Y", nticks: 9, showspikes: true, spikemode: "across", spikecolor: ZERO, spikethickness: 1, spikedash: "solid", spikesnap: "cursor" },
       yaxis: useLog ? (function(){ var tv = [0.25,0.5,1,2,3,6,11,21,51,101,201].filter(function(f){ var u = Math.log10(f); return u >= lo && u <= hi; });
           return { type: "log", range: [lo, hi], tickmode: "array", tickvals: tv, ticktext: tv.map(function(f){ return f === 1 ? "0%" : pct(f - 1, 0, true); }), zeroline: false }; })()
-        : { tickformat: "+.0%", range: [lo, hi] },
+        : { tickformat: pctFmt(lo, hi, true), range: [lo, hi] },
       shapes: useLog ? [{ type: "line", xref: "paper", x0: 0, x1: 1, yref: "y", y0: 1, y1: 1, line: { color: ZERO, width: 1 } }] : [] }));
   }
   function plotDrawdown(id, items, height, single){
@@ -222,7 +233,7 @@
       ann.push({ x: dISO(it.st.mddT), y: it.st.mdd, xref: "x", yref: "y", text: "<b>" + pct(it.st.mdd, 1) + "</b>", showarrow: true, arrowhead: 0, arrowwidth: 1, arrowcolor: single ? NEG : it.color,
                  ax: 0, ay: 18, font: { family: FONT, size: 11.5, color: single ? NEG : it.color }, bgcolor: rgba(SURF, 0.85) });
     });
-    plot(id, data, base(height, { hovermode: "x unified", annotations: ann, xaxis: { hoverformat: "%d/%m/%Y", nticks: 7 }, yaxis: { tickformat: ".0%", range: [Math.min(-0.02, items.reduce(function(m, it){ return Math.min(m, it.st.mdd); }, 0)) * 1.22, 0.004], zeroline: false } }));
+    plot(id, data, base(height, { hovermode: "x unified", annotations: ann, xaxis: { hoverformat: "%d/%m/%Y", nticks: 7 }, yaxis: (function(y0){ return { tickformat: pctFmt(y0, 0.004), range: [y0, 0.004], zeroline: false }; })(Math.min(-0.02, items.reduce(function(m, it){ return Math.min(m, it.st.mdd); }, 0)) * 1.22) }));
   }
 
   /* ---------------- medidas añadidas en la ronda 3 ---------------- */
@@ -292,7 +303,7 @@
     });
     lo = Math.min(lo, -0.004);
     plot(id, data, base(height, { hovermode: "x unified", annotations: ann, xaxis: { hoverformat: "Entrando el %d/%m/%Y", nticks: 7 },
-      yaxis: { tickformat: "+.0%", range: [lo * 1.3, single ? Math.min(hi, -lo * 0.3) : -lo * 0.03] } }));
+      yaxis: (function(y0, y1){ return { tickformat: pctFmt(y0, y1, true), range: [y0, y1] }; })(lo * 1.3, single ? Math.min(hi, -lo * 0.3) : -lo * 0.03) }));
   }
   /* tarjeta «Caídas desde máximos»: siempre de pico a valle; el conmutador cambia la frecuencia de los cierres
      (todos / fin de mes / fin de trimestre / fin de año). Cada serie remuestreada es un subconjunto de la diaria,
@@ -357,8 +368,9 @@
       return t;
     });
     if (!single) H = Math.max(180, H - 34 - 32 * items.length);   /* la tabla va debajo: el conjunto ocupa lo mismo */
+    var y0 = Math.min(-0.02, lo) * 1.22;
     plot(id, data, base(H, { hovermode: "x unified", annotations: items.length <= 4 ? ann : [], margin: { l: 46, r: 10, t: 8, b: 26 }, xaxis: { hoverformat: m === "d" ? "%d/%m/%Y" : "%m/%Y", nticks: 6 },
-      yaxis: { tickformat: ".0%", range: [Math.min(-0.02, lo) * 1.22, 0.004], zeroline: false } }));
+      yaxis: { tickformat: pctFmt(y0, 0.004), range: [y0, 0.004], zeroline: false } }));
   }
   /* control de periodo de Fondo y Backtest: el mismo que Comparación (pastillas 1A…Máx + «Fechas» a medida).
      S.per = años (0 = Máx) o "c" con S.c0/S.c1 (ms). perRender devuelve [t0, t1] dentro del rango disponible. */
@@ -419,7 +431,7 @@
     plot(pre + "RL", [{ type: "scatter", mode: "lines", x: s.map(function(x){ return dISO(x[0]); }), y: s.map(function(x){ return x[1]; }), line: { color: color, width: 1.8 }, fill: "tozeroy", fillcolor: rgba(color, DARK ? 0.14 : 0.08),
         hovertemplate: (isV ? "%{y:.1%}" : "%{y:+.1%}") + "<extra></extra>" },
       { type: "scatter", mode: "markers", x: [dISO(last[0])], y: [last[1]], marker: { color: color, size: 7, line: { color: SURF, width: 1.5 } }, hoverinfo: "skip" }],
-      base(H, { margin: { l: 46, r: 64, t: 8, b: 26 }, hovermode: "x unified", xaxis: { hoverformat: "%m/%Y", nticks: 7 }, yaxis: { tickformat: isV ? ".0%" : "+.0%", range: [lo - pad, hi + pad] },
+      base(H, { margin: { l: 46, r: 64, t: 8, b: 26 }, hovermode: "x unified", xaxis: { hoverformat: "%m/%Y", nticks: 7 }, yaxis: { tickformat: pctFmt(lo - pad, hi + pad, !isV), range: [lo - pad, hi + pad] },
         shapes: [{ type: "line", xref: "paper", x0: 0, x1: 1, yref: "y", y0: avg, y1: avg, line: { color: FAINT, width: 1, dash: "dot" } }],
         annotations: [{ xref: "paper", x: 1, xanchor: "left", xshift: 8, yref: "y", y: last[1], showarrow: false, text: "<b>" + pct(last[1], 1, !isV) + "</b>", font: { family: FONT, size: 12, color: color } },
           { xref: "paper", x: 0, xanchor: "left", xshift: 4, yref: "y", y: avg, yshift: 9, showarrow: false, text: "Media " + pct(avg, 1, !isV), font: { family: FONT, size: 11, color: MUT } }] }));
