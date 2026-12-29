@@ -1,0 +1,104 @@
+{
+ "_que_es": "Casos de la frase de «datos provisionales» de la ficha (tools.cierre_definitivo.texto_provisional), generados con `python -m tools.texto_provisional_casos --write` y copiados TAL CUAL a fund-dashboard/tests/texto_provisional_casos.json (encargo #1766). No se edita a mano.",
+ "casos": [
+  {
+   "caso": "año en curso sin cierre en la ficha",
+   "cierre": null,
+   "d1": "2026-12-23",
+   "hoy": "2026-12-29",
+   "texto": "Datos de 2026 provisionales hasta el cierre de enero de 2027."
+  },
+  {
+   "caso": "año en curso tras cerrar el anterior",
+   "cierre": {
+    "anio": 2026,
+    "hasta": "2026-12-31",
+    "definitiva": true
+   },
+   "d1": "2027-03-10",
+   "hoy": "2027-03-12",
+   "texto": "Datos de 2027 provisionales hasta el cierre de enero de 2028."
+  },
+  {
+   "caso": "cierre sin la definitiva también cuenta",
+   "cierre": {
+    "anio": 2026,
+    "hasta": "2026-12-31"
+   },
+   "d1": "2027-03-10",
+   "hoy": "2027-03-12",
+   "texto": "Datos de 2027 provisionales hasta el cierre de enero de 2028."
+  },
+  {
+   "caso": "último dato dentro del año cerrado",
+   "cierre": {
+    "anio": 2026,
+    "hasta": "2026-12-31",
+    "definitiva": true
+   },
+   "d1": "2026-12-31",
+   "hoy": "2027-03-12",
+   "texto": null
+  },
+  {
+   "caso": "fondo parado antes del 31-dic y cerrado",
+   "cierre": {
+    "anio": 2026,
+    "hasta": "2026-09-17"
+   },
+   "d1": "2026-09-17",
+   "hoy": "2027-02-01",
+   "texto": null
+  },
+  {
+   "caso": "enero: el año anterior aún sin cerrar",
+   "cierre": null,
+   "d1": "2026-12-31",
+   "hoy": "2027-01-03",
+   "texto": "Datos de 2026 provisionales hasta el cierre de enero de 2027."
+  },
+  {
+   "caso": "marzo: el cierre se reintenta hasta el 31",
+   "cierre": {
+    "anio": 2025,
+    "hasta": "2025-12-31"
+   },
+   "d1": "2026-12-31",
+   "hoy": "2027-03-31",
+   "texto": "Datos de 2026 provisionales hasta el cierre de enero de 2027."
+  },
+  {
+   "caso": "abril: un año viejo sin marca ya no es provisional",
+   "cierre": null,
+   "d1": "2026-12-31",
+   "hoy": "2027-04-01",
+   "texto": null
+  },
+  {
+   "caso": "serie parada hace años sin marca",
+   "cierre": null,
+   "d1": "2024-06-28",
+   "hoy": "2026-12-29",
+   "texto": null
+  },
+  {
+   "caso": "marca solo con hasta",
+   "cierre": {
+    "hasta": "2026-12-31"
+   },
+   "d1": "2027-01-08",
+   "hoy": "2027-01-09",
+   "texto": "Datos de 2027 provisionales hasta el cierre de enero de 2028."
+  },
+  {
+   "caso": "sin serie",
+   "cierre": {
+    "anio": 2026,
+    "hasta": "2026-12-31"
+   },
+   "d1": null,
+   "hoy": "2027-01-09",
+   "texto": null
+  }
+ ]
+}

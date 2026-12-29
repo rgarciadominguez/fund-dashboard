@@ -294,8 +294,13 @@
     }, 280);
   }
 
+  /* el índice de fondos terminó de cargar con el buscador ya abierto (encargo #1766): se rehace la lista con lo que hay
+     ahora, sin perder lo escrito ni lo marcado; los resultados de Morningstar que ya están en la base dejan de salir
+     como «Pedir alta» porque la lista de la base los trae */
+  function repoListo(){ P.rows = null; if (P.open) render(true); }
+  window.addEventListener("hf:repo-listo", repoListo);
   setTimeout(loadTax, 50);   // la ficha (TER, patrimonio, índice) la usan también las tablas
-  window.HF2P = { open: open, close: close, state: P, tax: TAX, info: info, ready: function(){ return TAX.state >= 2; } };
+  window.HF2P = { open: open, close: close, repoListo: repoListo, state: P, tax: TAX, info: info, ready: function(){ return TAX.state >= 2; } };
   /* cualquier «Elegir fondo» o «Morningstar» de la aplicación abre este buscador */
   function hook(){
     try{ window.repoPickerOpen = function(ctx){ open(Object.assign({ fixed: ctx && ctx.slot != null }, ctx || { kind: "screen1" })); }; }catch(_){ }

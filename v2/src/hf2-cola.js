@@ -185,7 +185,25 @@
     return { estado: "actualizada", hasta: fecha(f.rows[f.rows.length - 1]), motivo: d.motivo };
   }
 
-  var api = { HF_COLA: HF_COLA, HF_RUIDO: HF_RUIDO, hfCocienteRuidoso: hfCocienteRuidoso, divisaIso: divisaIso, hfColaVieja: hfColaVieja, hfColaDecidir: hfColaDecidir, hfColaAlDia: hfColaAlDia, hfFondoCerrado: hfFondoCerrado };
+  /**
+   * La frase de «datos provisionales» de la ficha (encargo #1766): copia EXACTA de fund-analyzer
+   * tools/cierre_definitivo.texto_provisional, atada por tests/texto_provisional_casos.json. Provisional = el año del
+   * último dato no está cerrado en la ficha (meta.cierreAnual: anio, o el año de hasta) y su cierre está por llegar
+   * (año en curso, o el anterior hasta el 31 de marzo). → la frase o null.
+   */
+  function hfTextoProvisional(cierre, d1, hoy) {
+    var d = String(d1 || "").slice(0, 10);
+    if (!/^\d{4}/.test(d)) return null;
+    var y = Number(d.slice(0, 4));
+    var h = String(hoy || new Date().toISOString()).slice(0, 10), hy = Number(h.slice(0, 4)), hm = Number(h.slice(5, 7));
+    var c = cierre && typeof cierre === "object" ? cierre : {};
+    var cerrado = String(c.anio || "") || String(c.hasta || "").slice(0, 4);
+    if (/^\d+$/.test(cerrado) && y <= Number(cerrado)) return null;
+    if (!(y >= hy || (y === hy - 1 && hm <= 3))) return null;
+    return "Datos de " + y + " provisionales hasta el cierre de enero de " + (y + 1) + ".";
+  }
+
+  var api = { hfTextoProvisional: hfTextoProvisional, HF_COLA: HF_COLA, HF_RUIDO: HF_RUIDO, hfCocienteRuidoso: hfCocienteRuidoso, divisaIso: divisaIso, hfColaVieja: hfColaVieja, hfColaDecidir: hfColaDecidir, hfColaAlDia: hfColaAlDia, hfFondoCerrado: hfFondoCerrado };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else { root.hfColaAlDia = hfColaAlDia; root.__hfCola = api; }
 })(typeof window !== "undefined" ? window : this);
