@@ -52,6 +52,18 @@
     if (!e || !e.hasta || (e.estado !== "guardada_sin_actualizar" && e.estado !== "no_cuadra")) return "";
     return "Fondo con datos hasta el " + dES(Date.parse(String(e.hasta).slice(0, 10) + "T00:00:00Z"));
   }
+  /* último tramo provisional (encargo #1766): «Datos de 2027 provisionales hasta el cierre de enero de 2028.» con la regla
+     de fund-analyzer (hfTextoProvisional, hf2-cola.js) sobre la marca del cierre anual de la ficha (meta.cierreAnual) y
+     el último dato de la serie guardada (o, si aún no se ha leído, el de meta.serieRango). Sin tramo provisional o con el
+     fondo cerrado (fusionado, liquidado o vencido), nada. */
+  function provisionalAviso(isin){
+    var st = window.__fdStore, f = isin && st && st[isin], C = window.__hfCola;
+    if (!f || !f.meta || !C || !C.hfTextoProvisional) return "";
+    if (C.hfFondoCerrado && C.hfFondoCerrado(f.meta)) return "";   // fondo cerrado: basta su frase («Fondo fusionado en …»)
+    var r = f.rows || [], u = r.length ? r[r.length - 1] : null;
+    var d1 = (u && (u.date || u.d)) || (f.meta.serieRango && f.meta.serieRango.d1) || null;
+    return C.hfTextoProvisional(f.meta.cierreAnual, d1) || "";
+  }
   window.addEventListener("hf:serie-al-dia", function(){ C.sig = ""; F.sig = ""; if (window.HF2B) HF2B.state.sig = ""; });
 
   /* ---------------- cálculo de lo que se enseña (definiciones estándar) ---------------- */
@@ -879,7 +891,7 @@
     if (window.HF2I) HF2I.bind($("hf2FIdx"));
     $("hf2FEvoS").innerHTML = "rentabilidad acumulada en el periodo" + (idxIt ? ' · <span class="hf2dsh"></span> ' + esc(idxIt.short) : "") + (ix.spec && ip === null ? " · cargando índice…" : "") + (cov ? ' · <span class="w">' + esc(cov) + "</span>" : "");
     $("hf2FName").textContent = nm.short;
-    $("hf2FSub").textContent = [nm.sub, dES(p[0][0]) + " – " + dES(tEnd), serieAviso(isin)].filter(Boolean).join("  ·  ");
+    $("hf2FSub").textContent = [nm.sub, dES(p[0][0]) + " – " + dES(tEnd), serieAviso(isin), provisionalAviso(isin)].filter(Boolean).join("  ·  ");
     $("hf2FKpis").innerHTML = (st.ann != null ? kpi("Anualizada", pct(st.ann, 1, true), st.ann < 0 ? "neg" : "pos") : "") + kpi("Acumulada", pct(st.cum, Math.abs(st.cum) >= 1 ? 0 : 1, true), st.ann == null ? (st.cum < 0 ? "neg" : "pos") : "") +
       kpi("Volatilidad", pct(st.vol, 1), "", "Anualizada, con cierres mensuales") + kpi("Sharpe", sharpe == null ? "—" : num(sharpe, 2), "", "Exceso sobre el monetario en euros (€STR) con rentabilidades mensuales del periodo, anualizado") +
       kpi("Máx. caída", pct(st.mdd, 1), "", "De pico a valle con cierres diarios") +

@@ -416,6 +416,7 @@ rep("""        dpSyncToDatapack(); dpUpdateStats(); dpRenderFundsList();
         fdState("ok", all.length + " fondos" + (maxd ? " · datos hasta " + fdFmt(maxd) : ""));
         return all.length;""", """        dpSyncToDatapack(); dpUpdateStats(); dpRenderFundsList();
         fdState("ok", all.length + " fondos" + (maxd ? " · datos hasta " + fdFmt(maxd) : ""));
+        fdRepoListo(all.length);
         if (sinRango.length) fdRangosQueFaltan(sinRango);
         return all.length;""")
 rep("""  const fdPending = new Map();
@@ -435,8 +436,11 @@ rep("""  const fdPending = new Map();
         });
       }catch(e){ console.warn("[índice] fechas de " + lote.length + " fondos sin meta.serieRango", e); }
     }
-    if (n){ dpSyncToDatapack(); dpUpdateStats(); dpRenderFundsList(); }
+    if (n){ dpSyncToDatapack(); dpUpdateStats(); dpRenderFundsList(); fdRepoListo(n); }
   }
+  // el índice de fondos (o las fechas que faltaban) ya está en memoria: el buscador abierto rehace su lista (encargo
+  // #1766: abierto en los ~2 s de carga se quedaba con lo que había y lo que faltaba salía como «Morningstar · Pedir alta»)
+  function fdRepoListo(n){ try{ window.dispatchEvent(new CustomEvent("hf:repo-listo", {detail: {n}})); }catch(_){ } }
   const fdPending = new Map();
   const fdColas = new Map();""")
 # (b) [#1602] la v2 ya no guarda series: el rango de la ficha lo pone el servidor (funddash_rango)

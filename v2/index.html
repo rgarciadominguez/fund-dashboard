@@ -14591,6 +14591,7 @@ async function mstDoSearch(){
         });
         dpSyncToDatapack(); dpUpdateStats(); dpRenderFundsList();
         fdState("ok", all.length + " fondos" + (maxd ? " · datos hasta " + fdFmt(maxd) : ""));
+        fdRepoListo(all.length);
         if (sinRango.length) fdRangosQueFaltan(sinRango);
         return all.length;
       }catch(e){
@@ -14616,8 +14617,11 @@ async function mstDoSearch(){
         });
       }catch(e){ console.warn("[índice] fechas de " + lote.length + " fondos sin meta.serieRango", e); }
     }
-    if (n){ dpSyncToDatapack(); dpUpdateStats(); dpRenderFundsList(); }
+    if (n){ dpSyncToDatapack(); dpUpdateStats(); dpRenderFundsList(); fdRepoListo(n); }
   }
+  // el índice de fondos (o las fechas que faltaban) ya está en memoria: el buscador abierto rehace su lista (encargo
+  // #1766: abierto en los ~2 s de carga se quedaba con lo que había y lo que faltaba salía como «Morningstar · Pedir alta»)
+  function fdRepoListo(n){ try{ window.dispatchEvent(new CustomEvent("hf:repo-listo", {detail: {n}})); }catch(_){ } }
   const fdPending = new Map();
   const fdColas = new Map();   // isin -> promesa de la cola de Morningstar (segundo plano, encargo #1582)
   function fdColaEnSegundoPlano(isin, f, nombre, rows){
@@ -18460,6 +18464,18 @@ body.pdfExporting .pdfPairCard .pill {
     if (!e || !e.hasta || (e.estado !== "guardada_sin_actualizar" && e.estado !== "no_cuadra")) return "";
     return "Fondo con datos hasta el " + dES(Date.parse(String(e.hasta).slice(0, 10) + "T00:00:00Z"));
   }
+  /* último tramo provisional (encargo #1766): «Datos de 2027 provisionales hasta el cierre de enero de 2028.» con la regla
+     de fund-analyzer (hfTextoProvisional, hf2-cola.js) sobre la marca del cierre anual de la ficha (meta.cierreAnual) y
+     el último dato de la serie guardada (o, si aún no se ha leído, el de meta.serieRango). Sin tramo provisional o con el
+     fondo cerrado (fusionado, liquidado o vencido), nada. */
+  function provisionalAviso(isin){
+    var st = window.__fdStore, f = isin && st && st[isin], C = window.__hfCola;
+    if (!f || !f.meta || !C || !C.hfTextoProvisional) return "";
+    if (C.hfFondoCerrado && C.hfFondoCerrado(f.meta)) return "";   // fondo cerrado: basta su frase («Fondo fusionado en …»)
+    var r = f.rows || [], u = r.length ? r[r.length - 1] : null;
+    var d1 = (u && (u.date || u.d)) || (f.meta.serieRango && f.meta.serieRango.d1) || null;
+    return C.hfTextoProvisional(f.meta.cierreAnual, d1) || "";
+  }
   window.addEventListener("hf:serie-al-dia", function(){ C.sig = ""; F.sig = ""; if (window.HF2B) HF2B.state.sig = ""; });
 
   /* ---------------- cálculo de lo que se enseña (definiciones estándar) ---------------- */
@@ -19287,7 +19303,7 @@ body.pdfExporting .pdfPairCard .pill {
     if (window.HF2I) HF2I.bind($("hf2FIdx"));
     $("hf2FEvoS").innerHTML = "rentabilidad acumulada en el periodo" + (idxIt ? ' · <span class="hf2dsh"></span> ' + esc(idxIt.short) : "") + (ix.spec && ip === null ? " · cargando índice…" : "") + (cov ? ' · <span class="w">' + esc(cov) + "</span>" : "");
     $("hf2FName").textContent = nm.short;
-    $("hf2FSub").textContent = [nm.sub, dES(p[0][0]) + " – " + dES(tEnd), serieAviso(isin)].filter(Boolean).join("  ·  ");
+    $("hf2FSub").textContent = [nm.sub, dES(p[0][0]) + " – " + dES(tEnd), serieAviso(isin), provisionalAviso(isin)].filter(Boolean).join("  ·  ");
     $("hf2FKpis").innerHTML = (st.ann != null ? kpi("Anualizada", pct(st.ann, 1, true), st.ann < 0 ? "neg" : "pos") : "") + kpi("Acumulada", pct(st.cum, Math.abs(st.cum) >= 1 ? 0 : 1, true), st.ann == null ? (st.cum < 0 ? "neg" : "pos") : "") +
       kpi("Volatilidad", pct(st.vol, 1), "", "Anualizada, con cierres mensuales") + kpi("Sharpe", sharpe == null ? "—" : num(sharpe, 2), "", "Exceso sobre el monetario en euros (€STR) con rentabilidades mensuales del periodo, anualizado") +
       kpi("Máx. caída", pct(st.mdd, 1), "", "De pico a valle con cierres diarios") +
@@ -19642,8 +19658,13 @@ body.pdfExporting .pdfPairCard .pill {
     }, 280);
   }
 
+  /* el índice de fondos terminó de cargar con el buscador ya abierto (encargo #1766): se rehace la lista con lo que hay
+     ahora, sin perder lo escrito ni lo marcado; los resultados de Morningstar que ya están en la base dejan de salir
+     como «Pedir alta» porque la lista de la base los trae */
+  function repoListo(){ P.rows = null; if (P.open) render(true); }
+  window.addEventListener("hf:repo-listo", repoListo);
   setTimeout(loadTax, 50);   // la ficha (TER, patrimonio, índice) la usan también las tablas
-  window.HF2P = { open: open, close: close, state: P, tax: TAX, info: info, ready: function(){ return TAX.state >= 2; } };
+  window.HF2P = { open: open, close: close, repoListo: repoListo, state: P, tax: TAX, info: info, ready: function(){ return TAX.state >= 2; } };
   /* cualquier «Elegir fondo» o «Morningstar» de la aplicación abre este buscador */
   function hook(){
     try{ window.repoPickerOpen = function(ctx){ open(Object.assign({ fixed: ctx && ctx.slot != null }, ctx || { kind: "screen1" })); }; }catch(_){ }
@@ -20244,7 +20265,25 @@ body.pdfExporting .pdfPairCard .pill {
     return { estado: "actualizada", hasta: fecha(f.rows[f.rows.length - 1]), motivo: d.motivo };
   }
 
-  var api = { HF_COLA: HF_COLA, HF_RUIDO: HF_RUIDO, hfCocienteRuidoso: hfCocienteRuidoso, divisaIso: divisaIso, hfColaVieja: hfColaVieja, hfColaDecidir: hfColaDecidir, hfColaAlDia: hfColaAlDia, hfFondoCerrado: hfFondoCerrado };
+  /**
+   * La frase de «datos provisionales» de la ficha (encargo #1766): copia EXACTA de fund-analyzer
+   * tools/cierre_definitivo.texto_provisional, atada por tests/texto_provisional_casos.json. Provisional = el año del
+   * último dato no está cerrado en la ficha (meta.cierreAnual: anio, o el año de hasta) y su cierre está por llegar
+   * (año en curso, o el anterior hasta el 31 de marzo). → la frase o null.
+   */
+  function hfTextoProvisional(cierre, d1, hoy) {
+    var d = String(d1 || "").slice(0, 10);
+    if (!/^\d{4}/.test(d)) return null;
+    var y = Number(d.slice(0, 4));
+    var h = String(hoy || new Date().toISOString()).slice(0, 10), hy = Number(h.slice(0, 4)), hm = Number(h.slice(5, 7));
+    var c = cierre && typeof cierre === "object" ? cierre : {};
+    var cerrado = String(c.anio || "") || String(c.hasta || "").slice(0, 4);
+    if (/^\d+$/.test(cerrado) && y <= Number(cerrado)) return null;
+    if (!(y >= hy || (y === hy - 1 && hm <= 3))) return null;
+    return "Datos de " + y + " provisionales hasta el cierre de enero de " + (y + 1) + ".";
+  }
+
+  var api = { hfTextoProvisional: hfTextoProvisional, HF_COLA: HF_COLA, HF_RUIDO: HF_RUIDO, hfCocienteRuidoso: hfCocienteRuidoso, divisaIso: divisaIso, hfColaVieja: hfColaVieja, hfColaDecidir: hfColaDecidir, hfColaAlDia: hfColaAlDia, hfFondoCerrado: hfFondoCerrado };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else { root.hfColaAlDia = hfColaAlDia; root.__hfCola = api; }
 })(typeof window !== "undefined" ? window : this);
