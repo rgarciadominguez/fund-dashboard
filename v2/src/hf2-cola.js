@@ -138,6 +138,42 @@
   }
 
   /**
+   * Registro de fondos cerrados de fund-analyzer para las clases SIN ficha en la base (encargo #1851, fila 22c): la marca
+   * meta.serieEstado solo existe en las clases que tienen ficha; las demás (LU1993969606, liquidado) se quedaban en una
+   * pantalla vacía. v2/src/clases_cerradas.json es copia TAL CUAL de fund-analyzer tests/fixtures/clases_cerradas_portal.json
+   * (la misma que lee el portal, includes/clases_cerradas.json; tools.casos_compartidos vigila que no se desvíe) y build.py
+   * la mete en la página. Mismo filtro que el portal (HF_Seg_Ficha_Fondo::cerrados_de_registro): estado conocido y frase.
+   * datos = {fondos: [{fondo, isins, estado, fecha, motivo}]} → {ISIN: {fondo, estado, fecha, motivo}}.
+   */
+  var ESTADOS_CERRADO = ["fusionado", "liquidado", "vencido", "clase_cerrada"];   // tools/clases_cerradas.ESTADOS
+  function hfCerradosDeRegistro(datos) {
+    var out = {};
+    ((datos && typeof datos === "object" && Array.isArray(datos.fondos)) ? datos.fondos : []).forEach(function (f) {
+      if (!f || ESTADOS_CERRADO.indexOf(f.estado) < 0 || !String(f.motivo || "").trim() || !Array.isArray(f.isins)) return;
+      f.isins.forEach(function (iz) {
+        iz = String(iz || "").trim().toUpperCase();
+        if (iz) out[iz] = { fondo: f.fondo || "", estado: f.estado, fecha: f.fecha || null, motivo: String(f.motivo).trim() };
+      });
+    });
+    return out;
+  }
+  var REGISTRO_CERRADOS = "__HF_CERRADOS__";   // build.py pone aquí el registro; en node (tests) se pasa a mano
+  /** Fondo cerrado de esta clase: la marca de la base manda; el registro rellena las clases sin ficha (como el portal,
+   *  complementar_cerrados). registro: el de la página si no se pasa. → {estado, fecha, motivo} o null. */
+  function hfCerradoDe(isin, meta, registro) {
+    var m = hfFondoCerrado(meta);
+    if (m) return { estado: m.estado, fecha: m.fecha_cierre || null, motivo: String(m.motivo).trim() };
+    var reg = hfCerradosDeRegistro(registro === undefined ? REGISTRO_CERRADOS : registro);
+    return reg[String(isin || "").trim().toUpperCase()] || null;
+  }
+  /** Lo que enseña la ficha de una clase SIN serie, nunca un hueco: la frase de fondo cerrado o liquidado (con su fecha)
+   *  o, si no está cerrado, que aún no hay datos. */
+  function hfTextoSinSerie(isin, meta, registro) {
+    var c = hfCerradoDe(isin, meta, registro);
+    return c ? c.motivo : "Todavía no hay datos de precios de este fondo: en cuanto lleguen a la base se verán aquí.";
+  }
+
+  /**
    * Pone al día la serie ya cargada de un fondo (f = {meta, rows}). Añade a f.rows lo que pasa la guarda.
    * opts.guardarMeta(isin, clave, valor) escribe la marca en la ficha de la base. → {estado, hasta, motivo}
    * con estado guardada | actualizada | guardada_sin_actualizar | no_cuadra (los mismos que series_base.serie) | cerrada
@@ -203,7 +239,8 @@
     return "Datos de " + y + " provisionales hasta el cierre de enero de " + (y + 1) + ".";
   }
 
-  var api = { hfTextoProvisional: hfTextoProvisional, HF_COLA: HF_COLA, HF_RUIDO: HF_RUIDO, hfCocienteRuidoso: hfCocienteRuidoso, divisaIso: divisaIso, hfColaVieja: hfColaVieja, hfColaDecidir: hfColaDecidir, hfColaAlDia: hfColaAlDia, hfFondoCerrado: hfFondoCerrado };
+  var api = { hfTextoProvisional: hfTextoProvisional, HF_COLA: HF_COLA, HF_RUIDO: HF_RUIDO, hfCocienteRuidoso: hfCocienteRuidoso, divisaIso: divisaIso, hfColaVieja: hfColaVieja, hfColaDecidir: hfColaDecidir, hfColaAlDia: hfColaAlDia, hfFondoCerrado: hfFondoCerrado,
+              hfCerradosDeRegistro: hfCerradosDeRegistro, hfCerradoDe: hfCerradoDe, hfTextoSinSerie: hfTextoSinSerie };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else { root.hfColaAlDia = hfColaAlDia; root.__hfCola = api; }
 })(typeof window !== "undefined" ? window : this);

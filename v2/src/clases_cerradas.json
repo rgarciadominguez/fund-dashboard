@@ -1,0 +1,66 @@
+{
+ "_que_es": "Copia del registro de fondos cerrados de fund-analyzer (config/clases_cerradas.json) para el portal, generada con `python -m tools.clases_cerradas_casos --write` y copiada TAL CUAL a horfin_seguimiento/includes/clases_cerradas.json (encargo #1734). No se edita a mano.",
+ "fondos": [
+  {
+   "fondo": "Vontobel Fund - European Equity",
+   "isins": [
+    "LU1683480294",
+    "LU0153585137",
+    "LU0278085062",
+    "LU1683482662",
+    "LU0153585053",
+    "LU0153585210",
+    "LU2054206730"
+   ],
+   "estado": "fusionado",
+   "fecha": "2026-11-13",
+   "motivo": "Fondo fusionado en «Vontobel Fund - European Equity Income Plus» el 13/11/2026: su serie acaba ahí y ya no se actualiza.",
+   "absorbido_por": "Vontobel Fund - European Equity Income Plus",
+   "fuente": "Informe anual auditado de Vontobel Fund a 31-ago-2026, nota 19 «Events after the end of the financial year» (y lista de subfondos de la portada)"
+  },
+  {
+   "fondo": "Santander Horizonte 2026 2, FI",
+   "isins": [
+    "ES0175011008"
+   ],
+   "estado": "fusionado",
+   "fecha": "2026-09-17",
+   "motivo": "Fondo fusionado en «Santander PB Target 2030 2, FI» (último valor liquidativo el 17/09/2026): su serie acaba ahí y ya no se actualiza.",
+   "absorbido_por": "Santander PB Target 2030 2, FI",
+   "fuente": "CNMV: hecho relevante nº 316205 del 24/07/2026 («Fusión de IIC»: autoriza la fusión por absorción de Santander Horizonte 2026 2, FI, nº 5476, por Santander PB Target 2030 2, FI, nº 6076) y consulta de ISIN de la CNMV («El código ES0175011008 no ha sido encontrado en la base de datos o está dado de baja»); BOE-B-2026-25386 del 27/07/2026. La estrategia vencía el 30/09/2026 (folleto). La CNMV no publica el día de la ejecución: la fecha es la del último valor liquidativo (17/09/2026)."
+  },
+  {
+   "fondo": "MFS Investment Funds - European Research Fund",
+   "isins": [
+    "LU1993969606"
+   ],
+   "estado": "liquidado",
+   "fecha": "2026-07-23",
+   "motivo": "Fondo liquidado el 23/07/2026: su serie acaba ahí y ya no se actualiza.",
+   "absorbido_por": null,
+   "fuente": "Aviso a partícipes de MFS Investment Management Company (Lux) S.à r.l. del 14/07/2026, registrado en la CNMV: el consejo acuerda liquidar el subfondo; venta de los activos y reparto «scheduled to occur on 23 July 2026, or as soon as possible thereafter (the Liquidation Date)». Era la única clase del subfondo (informe anual del FCP a 30/09/2025: solo la «Euro Class»)."
+  },
+  {
+   "fondo": "Aegon Absolute Return Bond Fund - clase H EUR Hedged Acc",
+   "isins": [
+    "IE00BG5H9P57"
+   ],
+   "estado": "clase_cerrada",
+   "fecha": "2024-02-22",
+   "motivo": "Clase cerrada el 22/02/2024; el fondo sigue en su clase C EUR Acc Hedged (IE00B6TYL671): su serie acaba ahí y ya no se actualiza.",
+   "absorbido_por": null,
+   "fuente": "Informe anual auditado de Aegon Asset Management Investment Company (Ireland) plc a 31/10/2025, pág. 121 (la clase H se cerró el 22/02/2024); quedan 4 clases vivas del subfondo, la única en EUR es la C EUR Acc Hedged IE00B6TYL671 (misma cartera en Morningstar que la B GBP, cartera 748139)."
+  },
+  {
+   "fondo": "Fidelity Funds - Institutional European Larger Companies Fund",
+   "isins": [
+    "LU2038752072"
+   ],
+   "estado": "liquidado",
+   "fecha": "2024-11-05",
+   "motivo": "Fondo liquidado el 05/11/2024: su serie acaba ahí y ya no se actualiza.",
+   "absorbido_por": null,
+   "fuente": "Informe anual auditado de Fidelity Funds (SICAV, RCS Luxembourg B 34 036) a 30/04/2025, «Notes to the Financial Statements», pág. 675: entre «The following sub-funds were closed during the year» figura Institutional European Larger Companies Fund con fecha de cierre 05/11/2024; en el «Statement of Share Statistics» (pág. 673) su única clase, R-ACC Shares (EUR), reembolsa todas sus participaciones (77.209.840 al inicio, 0 al final)."
+  }
+ ]
+}

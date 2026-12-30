@@ -186,9 +186,12 @@ rep("""    const parsed = await loadFundByIsinWithFallback(isin, "fund", null);
 rep("""      showStatus("✅ Completado" + (exportPdf ? " y PDF descargado" : ""));""", """      showStatus("✅ Completado" + (exportPdf ? " y PDF descargado" : ""));
       if (window.hfEmbedAviso) window.hfEmbedAviso("listo", (window.STATE && window.STATE.sourceName) || "");""")
 rep("""      showStatus("❌ Error: " + (err.message || err));""", """      showStatus("❌ Error: " + (err.message || err));
-      if (window.hfEmbedAviso) window.hfEmbedAviso(
-        (err && err.sinSerie) || /no encuentra ISIN|no en datapack/i.test(String(err && err.message)) ? "sin-serie" : "error",
-        (err && err.message) || String(err));""")
+      const sinSerie = !!((err && err.sinSerie) || /no encuentra ISIN|no en datapack/i.test(String(err && err.message)));
+      // clase sin serie (encargo #1851): la ficha enseña la frase de fondo cerrado o de «aún no hay datos» (hf2.js), no un hueco
+      const C = window.__hfCola, f0 = window.__fdStore && window.__fdStore[String(isins[0] || "").toUpperCase()];
+      const frase = sinSerie && C && C.hfTextoSinSerie ? C.hfTextoSinSerie(isins[0], f0 && f0.meta) : "";
+      if (sinSerie && action === "fund"){ window.__hfSinSerie = { isin: String(isins[0] || "").toUpperCase(), texto: frase }; if (window.HF2) HF2.tick(); hideStatus(); }
+      if (window.hfEmbedAviso) window.hfEmbedAviso(sinSerie ? "sin-serie" : "error", frase || (err && err.message) || String(err));""")
 import json
 cfg = json.loads((here / "config.json").read_text(encoding="utf-8"))
 
@@ -638,6 +641,11 @@ rep("""<script src="https://cdn.plot.ly/plotly-2.30.0.min.js"></script><style id
 # bajar en frío y ~la mitad que leer al arrancar, también con todo ya en el navegador.
 js = "\n".join((here / f).read_text(encoding="utf-8") for f in ("hf2.js", "hf2-pick.js", "hf2-idx.js", "hf2-bt.js", "hf2-cola.js"))
 js = js.replace("__CAT_URL__", cfg["catalog_url"]).replace("__CAT_KEY__", cfg["catalog_anon_key"])
+# registro de fondos cerrados (encargo #1851): copia TAL CUAL del de fund-analyzer; en la página, solo lo que enseña la ficha
+_reg = json.loads((here / "clases_cerradas.json").read_text(encoding="utf-8"))
+_reg = {"fondos": [{k: f.get(k) for k in ("fondo", "isins", "estado", "fecha", "motivo")} for f in _reg.get("fondos", [])]}
+assert js.count('"__HF_CERRADOS__"') == 1, "hf2-cola.js sin el hueco del registro de cerrados"
+js = js.replace('"__HF_CERRADOS__"', json.dumps(_reg, ensure_ascii=False).replace("</", r"<\/"))
 # CSS en <head>, antes del primer pintado: con la cabecera ya visible (aviso de carga, #1543) un estilo al final del documento
 # dejaba un instante la cabecera sin estilo. Mismo orden relativo que antes (hf-skin, hf2-css); el JS sigue al final.
 skin = re.search(r'<style id="hf-skin">.*?</style>\n?', s, re.S)
