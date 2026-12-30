@@ -90,10 +90,11 @@
              mdd: mdd, mddT: mddT, days: days, mr: mr };
   }
   /* ---------------- cifras iguales que el portal (encargo #1548) ----------------
-     1) KPIs «desde el inicio» de un fondo (volatilidad, máx. caída mensual, rolling 3/5/10A, Sharpe 3A/5A): los de
-        fund-analyzer (meta.kpisFA, que copia tools/funddash_sync --kpis desde fund_groups.rendimiento_jsonb), los MISMOS
-        que enseñan el portal y su ficha. La v2 no los recalcula: solo los calcula ella (con las mismas definiciones de
-        morningstar_daily.kpis_comparador) si el fondo no los tiene.
+     1) KPIs «desde el inicio» (volatilidad, máx. caída mensual, rolling 3/5/10A, Sharpe 3A/5A): los de la CLASE que se
+        mira (encargo #1851, C1), calculados sobre su serie guardada y limpia con las definiciones de fund-analyzer
+        (morningstar_daily.kpis_comparador): son los que el portal guarda por ISIN (asset_metrics, tools/kpis_portal).
+        meta.kpisFA NO se usa: es del GRUPO (tools/funddash_sync copia a todas las clases el rendimiento_jsonb del grupo,
+        calculado sobre la serie de su clase de track-record) y en LU1694789451 enseñaba los rolling de LU1694789378.
      2) Sharpe: exceso mensual sobre el libre de riesgo de fund-analyzer (RF_ISIN, monetario en euros que replica el €STR):
         media(exceso) / desv(exceso) · √12 (morningstar_daily._sharpe y kpis_comparador). Sin esa serie, «—»; nunca contra 0 %. */
   var RF_ISIN = "FR0000989626", RF = { m: null, st: "" };
@@ -123,19 +124,25 @@
     }
     return out.length ? mean(out) : null;
   }
-  var KFA = { vol: "volatilidad", mddM: "max_drawdown_mensual", sh3: "sharpe_rolling_3a", sh5: "sharpe_rolling_5a", r3: "rentab_rolling_3a", r5: "rentab_rolling_5a", r10: "rentab_rolling_10a" };
-  function kpisFA(isin){ var st = window.__fdStore, f = isin && st && st[isin], k = f && f.meta && f.meta.kpisFA; return (k && typeof k === "object") ? k : null; }
-  function conFA(fs, k){   // medidas propias → las de fund-analyzer donde las hay (en % → fracción; el Sharpe, tal cual)
-    if (!k) return fs;
-    var o = Object.assign({}, fs, { fa: true });
-    Object.keys(KFA).forEach(function(c){ var v = k[KFA[c]]; o[c] = (v == null || !isFinite(v)) ? null : (c.charAt(0) === "s" ? Number(v) : v / 100); });
-    return o;
+  /* la línea de la ficha bajo los KPIs: fs = fullStats de la serie que se enseña (fracciones; Sharpe tal cual).
+     deOtra = {isin, nombre} si esa serie es de OTRA clase (la pedida no tiene datos propios, #1772): se dice de cuál,
+     nunca se presentan como suyas. → HTML o "" sin cifras. */
+  function faLinea(fs, deOtra){
+    if (!fs) return "";
+    function p(v){ return v == null ? "—" : pct(v, 1, true); } function q(v){ return v == null ? "—" : num(Number(v), 2); }
+    var cab = deOtra ? "<b>Desde el inicio · cifras de la clase " + esc(deOtra.nombre ? deOtra.nombre + " (" + deOtra.isin + ")" : deOtra.isin) + "</b>"
+                     : "<b>Desde el inicio, como en el portal</b>";
+    return cab + " · Volatilidad " + (fs.vol == null ? "—" : pct(fs.vol, 1)) + " · Máx. caída (mensual) " + p(fs.mddM) +
+      " · Rentab. rolling 3A " + p(fs.r3) + " · 5A " + p(fs.r5) + " · 10A " + p(fs.r10) + " · Sharpe 3A " + q(fs.sh3) + " · 5A " + q(fs.sh5);
   }
-  function faLinea(k){   // la línea «Del análisis» de la ficha: las cifras del portal
-    if (!k) return "";
-    function p(v){ return v == null ? "—" : pct(v / 100, 1, true); } function q(v){ return v == null ? "—" : num(Number(v), 2); }
-    return "<b>Desde el inicio, como en el portal</b> · Volatilidad " + (k.volatilidad == null ? "—" : pct(k.volatilidad / 100, 1)) + " · Máx. caída (mensual) " + p(k.max_drawdown_mensual) +
-      " · Rentab. rolling 3A " + p(k.rentab_rolling_3a) + " · 5A " + p(k.rentab_rolling_5a) + " · 10A " + p(k.rentab_rolling_10a) + " · Sharpe 3A " + q(k.sharpe_rolling_3a) + " · 5A " + q(k.sharpe_rolling_5a);
+  /* ¿La serie que enseña la ficha de `isin` es de otra clase? Pasa cuando la pedida no tiene datos propios y se enseña su
+     clase parecida (meta.claseParecida, #1772; window.__hfParecidaDe lleva su frase con las dos claves). → {isin, nombre}
+     de la clase de la serie, o null si la serie es de la propia clase. */
+  function claseDeLaSerie(isin){
+    var pd = window.__hfParecidaDe; if (!isin || !pd || !pd[isin]) return null;
+    var st = window.__fdStore || {}, pc = window.HFABRIR && window.HFABRIR.parecida ? window.HFABRIR.parecida(st[isin]) : null;
+    var s = pc ? pc.isin : isin, f = st[s];
+    return { isin: s, nombre: f && f.meta && f.meta.name ? nameParts(f.meta.name).short : "" };
   }
   function years(series){   // rentabilidad por año natural con la serie completa; el año en curso, hasta su último dato
     var last = {}, lastT = {}, ys = [];
@@ -627,7 +634,7 @@
     }
 
     /* medidas desde el inicio de cada fondo + índice de referencia */
-    items.forEach(function(it){ var sr = ser(it.f); if (!it.f._hf2 || it.f._hf2n !== sr.length + RF.st){ it.f._hf2 = fullStats(sr); it.f._hf2n = sr.length + RF.st; } it.fs = conFA(it.f._hf2 || {}, kpisFA(it.isin));
+    items.forEach(function(it){ var sr = ser(it.f); if (!it.f._hf2 || it.f._hf2n !== sr.length + RF.st){ it.f._hf2 = fullStats(sr); it.f._hf2n = sr.length + RF.st; } it.fs = it.f._hf2 || {};
       it.ix = it.isin && window.HF2I ? HF2I.choice(it.isin) : { spec: "", src: "none" };
       var ip = it.ix.spec ? HF2I.series(it.ix.spec) : [];
       it.ip = ip; it.xs = ip && ip.length && it.fs.p ? HF2I.excess(it.fs.p, ip) : null; });
@@ -669,7 +676,7 @@
       html += (wide ? '<td class="sp">' + spark(it.p, it.color) + "</td>" : "") + "</tr>";
     });
     $("hf2Sum").innerHTML = html + "</tbody></table>" +
-      '<div class="hf2foot">Volatilidad, máx. caída, Sharpe y rolling: los del análisis de fund-analyzer, los mismos que el portal' + (items.some(function(it){ return !it.fs.fa; }) ? " (calculados aquí, con las mismas reglas, en los fondos que aún no tienen análisis)" : "") + ' · Volatilidad: rentabilidades mensuales × √12 · Máx. caída: de pico a valle con cierres de fin de mes · Sharpe sobre el monetario en euros (€STR) · Sharpe y rolling: media de todas las ventanas · ' + esc(cost.lab) + ": del catálogo</div>";
+      '<div class="hf2foot">Volatilidad, máx. caída, Sharpe y rolling: los de la serie de cada clase, con las reglas de fund-analyzer (las mismas cifras por clase que el portal) · Volatilidad: rentabilidades mensuales × √12 · Máx. caída: de pico a valle con cierres de fin de mes · Sharpe sobre el monetario en euros (€STR) · Sharpe y rolling: media de todas las ventanas · ' + esc(cost.lab) + ": del catálogo</div>";
     Array.prototype.forEach.call($("hf2Sum").querySelectorAll("th[data-k]"), function(th){ th.addEventListener("click", function(){ var k = th.dataset.k, low = (k === "vol" || k === "t0" || k === "fee");
       if (C.sort === k){ if (C.asc === low){ C.asc = !C.asc; } else { C.sort = null; C.asc = false; } } else { C.sort = k; C.asc = low; } renderCmp(); }); });
     if (window.HF2I) HF2I.bind($("hf2Sum"));
@@ -841,6 +848,16 @@
       m.hidden = !m.hidden;
     });
   }
+  /* ficha de una clase SIN serie (encargo #1851, fila 22c): nombre, ISIN y la frase de hfTextoSinSerie (hf2-cola.js: fondo
+     cerrado o liquidado con su fecha, del registro de fund-analyzer; si no, que aún no hay datos). ss = {isin, texto}.
+     En la ficha incrustada en el portal, sin botón de elegir otro fondo. */
+  function sinSerieHtml(ss){
+    var Cc = window.__hfCola, st = window.__fdStore, f = st && st[ss.isin], c = Cc && Cc.hfCerradoDe ? Cc.hfCerradoDe(ss.isin, f && f.meta) : null;
+    var nombre = (f && f.meta && f.meta.name) || (c && c.fondo) || ss.isin;
+    return '<div class="hf2empty hf2sinserie"><h2>' + esc(nameParts(nombre).short) + "</h2>" + (nombre === ss.isin ? "" : '<p class="isin">' + esc(ss.isin) + "</p>") + "<p>" +
+      esc(ss.texto || (Cc && Cc.hfTextoSinSerie ? Cc.hfTextoSinSerie(ss.isin, f && f.meta) : "")) + "</p>" +
+      (window.HF_EMBED ? "" : '<button type="button" class="hf2add" id="hf2FEmptyAdd">Elegir otro fondo</button>') + "</div>";
+  }
   function renderFund(){
     var s1 = $("screen1"); if (!s1 || s1.classList.contains("hidden")) return;
     mountFund();
@@ -848,14 +865,15 @@
     var loaded = document.body.dataset.s1 === "1" && series.length >= 2, nm = fundName();
     var isin = String(st0.sourceKey || "").split("|")[1] || ""; if (!isinOk(isin)) isin = "";
     var I = window.HF2I || { ver: 0 };
-    var sig = RF.st + (loaded ? series.length + "@" + tOf(series[series.length-1]) + nm.short + isin : "0") + "#" + perSig(F) + (F.dd || "") + (F.rm || "") + (F.rn || "") + DARK + "#" + I.ver + "#" + ($("hf2FBody") ? $("hf2FBody").clientWidth : 0);
+    var sig = RF.st + (loaded ? series.length + "@" + tOf(series[series.length-1]) + nm.short + isin : "0" + (window.__hfSinSerie ? window.__hfSinSerie.isin : "")) + "#" + perSig(F) + (F.dd || "") + (F.rm || "") + (F.rn || "") + DARK + "#" + I.ver + "#" + ($("hf2FBody") ? $("hf2FBody").clientWidth : 0);
     if (sig === F.sig) return; F.sig = sig;
     var chips = $("hf2FChips"), per = $("hf2FPer"), body = $("hf2FBody"); chips.innerHTML = "";
     cortesNota($("hf2FCortes"), []);
     if (!loaded){
       per.style.display = "none"; $("hf2FDatesBtn").parentElement.style.display = "none"; $("hf2FMenuBtn").parentElement.style.display = "none";
-      body.innerHTML = '<div class="hf2empty"><h2>Analiza un fondo</h2><button type="button" class="hf2add" id="hf2FEmptyAdd">Elegir fondo</button></div>';
-      $("hf2FEmptyAdd").addEventListener("click", pickFund); return;
+      var ss = window.__hfSinSerie;   // la clase pedida no tiene serie (encargo #1851): su frase, nunca una pantalla vacía
+      body.innerHTML = ss ? sinSerieHtml(ss) : '<div class="hf2empty"><h2>Analiza un fondo</h2><button type="button" class="hf2add" id="hf2FEmptyAdd">Elegir fondo</button></div>';
+      if ($("hf2FEmptyAdd")) $("hf2FEmptyAdd").addEventListener("click", pickFund); return;
     }
     per.style.display = ""; $("hf2FDatesBtn").parentElement.style.display = ""; $("hf2FMenuBtn").parentElement.style.display = "";
     var c = h("button", "hf2chip", '<i style="background:' + PAL[0] + '"></i><span>' + esc(nm.short) + "</span><b style='font-size:11px' aria-hidden='true'>▾</b>"); c.type = "button"; c.title = "Cambiar de fondo"; c.style.paddingRight = "8px"; c.addEventListener("click", pickFund); chips.appendChild(c);
@@ -896,7 +914,7 @@
       kpi("Volatilidad", pct(st.vol, 1), "", "Anualizada, con cierres mensuales") + kpi("Sharpe", sharpe == null ? "—" : num(sharpe, 2), "", "Exceso sobre el monetario en euros (€STR) con rentabilidades mensuales del periodo, anualizado") +
       kpi("Máx. caída", pct(st.mdd, 1), "", "De pico a valle con cierres diarios") +
       (isin ? kpi("vs índice", xs ? pct(xs.d, 1, true) : "—", xs && Math.abs(xs.d) >= 0.0005 ? (xs.d < 0 ? "neg" : "pos") : "", xs ? "Anualizada del fondo (" + pct(xs.f, 1, true) + ") menos la del índice (" + pct(xs.i, 1, true) + ") del " + dES(xs.t0) + " al " + dES(xs.t1) : "Sin índice o sin un año de datos en común") : "");
-    var fa = faLinea(kpisFA(isin)), faEl = $("hf2FFa"); faEl.innerHTML = fa; faEl.style.display = fa ? "" : "none";
+    var fa = faLinea(fullStats(series), claseDeLaSerie(isin)), faEl = $("hf2FFa"); faEl.innerHTML = fa; faEl.style.display = fa ? "" : "none";
     var it = { short: nm.short, color: PAL[0], p: p, st: st };
     var H1 = Math.max(300, Math.min(420, Math.round(window.innerHeight * 0.40))), H2 = 290;
     plotEvolution("hf2FEvo", idxIt ? [it, idxIt] : [it], H1, true);

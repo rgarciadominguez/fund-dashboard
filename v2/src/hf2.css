@@ -150,6 +150,10 @@ body:not(.hf2-legacy) #screen1 > *:not(#hf2Fund){ position:fixed !important; lef
 .hf2empty{ max-width:560px; margin:9vh auto 0; text-align:center; background:var(--h2-card); border:1px solid var(--h2-line); border-radius:16px; padding:38px 32px 30px; }
 .hf2empty h2{ font-family:var(--h2-serif); font-weight:400; font-size:24px; margin:0 0 18px; color:var(--h2-ink); }
 .hf2empty .hf2add{ height:40px; padding:0 22px; font-size:14px; }
+.hf2sinserie h2{ margin-bottom:4px; }
+.hf2sinserie p{ margin:0 0 18px; font-size:15px; line-height:1.5; color:var(--h2-ink); }
+.hf2sinserie p.isin{ margin-bottom:14px; font-size:12.5px; color:var(--h2-faint); letter-spacing:.02em; }
+.hf2sinserie p:last-child{ margin-bottom:0; }
 .hf2empty .sv{ margin-top:22px; display:flex; flex-direction:column; gap:6px; }
 .hf2empty .sv h6{ margin:0 0 2px; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--h2-faint); }
 .hf2empty .sv button{ border:1px solid var(--h2-line); background:var(--h2-card); border-radius:10px; padding:9px 12px; font-size:13.5px; color:var(--h2-ink); cursor:pointer; text-align:left; }
